@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from comment_channel import cli_json
 from scripts import setup
 

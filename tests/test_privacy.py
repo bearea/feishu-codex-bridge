@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from privacy import (OPERATION_REFUSAL, OUT_OF_SCOPE, PERSONAL_REFUSAL, SENSITIVE_REFUSAL,
                      export_decision, has_long_verbatim_overlap, is_personal_question,
                      is_shareable_page_link,

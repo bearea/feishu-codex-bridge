@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from attachment_mcp import dispatch, video_frames
 from attachment_store import fetch, register
 from im_attachments import download_original, file_refs

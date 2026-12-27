@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from bot_channel import BotChannel, BotPolicy
 from test_bot_channel import event
 

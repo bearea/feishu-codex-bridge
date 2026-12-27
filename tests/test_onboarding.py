@@ -23,7 +23,7 @@ class NewCheckout(unittest.TestCase):
             shutil.copytree(source / folder, self.repo / folder,
                             ignore=shutil.ignore_patterns('__pycache__'))
         self.config = self.repo / 'config.json'
-        self.env = {'HOME': str(self.home), 'PATH': '/usr/bin:/bin'}
+        self.env = {'HOME': str(self.home), 'PATH': str(self.home / 'empty-bin')}
 
     def setup_cli(self, *args, code=0):
         result = subprocess.run([sys.executable, 'scripts/setup.py', *args], cwd=self.repo,

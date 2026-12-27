@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -72,18 +73,20 @@ def ensure_global_attachment_mcp(project: Path, profile: str) -> None:
         raise RuntimeError("全局 futou_attachment 配置与当前项目不同；请先检查 ~/.codex/config.toml")
     updated = source.rstrip() + "\n\n" + attachment_mcp_toml(project, profile)
     assert tomllib.loads(updated)["mcp_servers"]["futou_attachment"] == expected
-    backup = path.with_name("config.toml.before-futou-attachment-" +
-                            datetime.now().strftime("%Y%m%d-%H%M%S"))
-    shutil.copy2(path, backup)
-    temporary = path.with_name("config.toml.futou.tmp")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False,
+                                     prefix=f"config.toml.before-futou-attachment-{stamp}-") as backup:
+        backup.write(source)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix="config.toml.futou-")
     try:
-        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
-                       "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(updated)
+        if path.read_text(encoding="utf-8") != source:
+            raise RuntimeError("Codex 配置在安装过程中发生变化，已保留现有配置，请重试")
         os.replace(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
-    print(f"已登记 Codex Desktop 取件工具；原配置备份：{backup}")
+        Path(temporary).unlink(missing_ok=True)
+    print(f"已登记 Codex Desktop 取件工具；原配置备份：{backup.name}")
 
 
 def config_path(raw: str | None) -> Path:

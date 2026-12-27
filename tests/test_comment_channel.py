@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from comment_channel import (comment_notice_id, load_comment_request,
                              publish_comment_answer, text_from_reply)
 

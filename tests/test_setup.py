@@ -34,6 +34,21 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(), original)
 
+    def test_attachment_install_leaves_unrelated_temporary_files_untouched(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            directory = home / ".codex"
+            directory.mkdir()
+            config = directory / "config.toml"
+            config.write_text('model = "example"\n')
+            other = directory / "config.toml.futou.tmp"
+            other.write_text("another writer")
+            with patch.object(Path, "home", return_value=home):
+                setup.ensure_global_attachment_mcp(home / "demo", "test_bot")
+            self.assertEqual(other.read_text(), "another writer")
+            self.assertIn("futou_attachment", tomllib.loads(config.read_text())["mcp_servers"])
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+
     def test_relative_project_path_is_repo_relative(self):
         self.assertEqual(setup.project_path({"project_dir": "./feishu-message"}),
                          setup.ROOT / "feishu-message")

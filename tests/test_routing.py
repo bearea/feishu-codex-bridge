@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import bridge
+from tests.bridge_fixture import bridge
 from privacy import is_prohibited_operation_request
 
 
