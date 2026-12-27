@@ -44,4 +44,4 @@
 
 对外展示名改为 **Feishu Codex Bridge**，中文为「飞书接入 Codex」。仓库改名为 `bearea/feishu-codex-bridge`，首页和安装向导统一使用默认分支 `main`。保留已发布的插件标识和市场名称，已有用户可在原目录[更新安装](setup.md#升级与卸载)。
 
-[中文首页](../README.md) · [English](../README_EN.md) · [分步安装](setup.md) · [高级接入](desktop.md) · [逐项验收记录](verification.md) · [更新记录](../CHANGELOG.md)
+[English](../README.md) · [中文首页](../README.zh-CN.md) · [分步安装](setup.md) · [高级接入](desktop.md) · [逐项验收记录](verification.md) · [更新记录](../CHANGELOG.md#简体中文)

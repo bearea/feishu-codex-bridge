@@ -1,6 +1,8 @@
+[English](desktop.en.md) · **简体中文**
+
 # 桌面模式与高级接入
 
-[回到首页](../README.md) · [安装指南](setup.md) · [实测记录](verification.md)
+[回到首页](../README.zh-CN.md) · [安装指南](setup.md) · [实测记录](verification.md)
 
 ## 什么时候选择桌面模式
 

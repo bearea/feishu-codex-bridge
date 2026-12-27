@@ -1,0 +1,52 @@
+name: Setup or missing replies
+description: Report a reproducible installation, conversation or delivery issue in English
+title: "[Setup] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use a fictional example and remove identifying details.
+        Keep config.json, transcripts, real documents, raw logs, IDs and authorization links private.
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Mode
+      options:
+        - app-server (text)
+        - desktop
+        - Unsure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: macOS, Python, Codex CLI, Feishu CLI and branch or commit
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: First step that failed
+      options:
+        - Feishu app or CLI profile
+        - Workspace or project registration
+        - Service installation or event listener
+        - No reply to /ping
+        - No reply to a product question
+        - Follow-up or new thread
+        - Document comment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce, expected result and actual result
+      description: Use a fictional product question. Remove private data before posting.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Diagnostic summary
+      description: Run python3 scripts/setup.py --doctor --json. Include only redacted fail or warn items.
+      render: json

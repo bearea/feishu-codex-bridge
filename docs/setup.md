@@ -1,6 +1,8 @@
+[English](setup.en.md) · **简体中文**
+
 # 安装、迁移与排障
 
-[首页](../README.md) · [配置样例](../config.example.json) · [桌面模式](desktop.md) · [验证记录](verification.md)
+[首页](../README.zh-CN.md) · [配置样例](../config.example.json) · [桌面模式](desktop.md) · [验证记录](verification.md)
 
 ## 先选运行方式
 
@@ -31,7 +33,7 @@
 
 ## 从源码安装
 
-先按[首页](../README.md#快速开始)获取当前版本。后续命令均在稳定的仓库根目录执行，避免把服务指向插件缓存或临时目录。建议路径 `~/Developer/feishu-codex-bridge`。
+先按[首页](../README.zh-CN.md#快速开始)获取当前版本。后续命令均在稳定的仓库根目录执行，避免把服务指向插件缓存或临时目录。建议路径 `~/Developer/feishu-codex-bridge`。
 
 ```bash
 python3 --version

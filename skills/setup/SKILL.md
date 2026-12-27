@@ -7,13 +7,13 @@ description: Set up, verify, diagnose, upgrade or uninstall Feishu Codex Bridge 
 
 目标是完成可验收的链路：飞书私聊提问 → 本机 Codex 项目出现会话和提问 → Codex 生成答案 → 飞书收到答复。可选的云文档评论通道只处理明确 @ 机器人的评论，并在对应评论中答复。安装不等于验收；最后必须使用安装者自己的飞书账号发送真实问题，并核对两端。
 
-本 Skill 随插件分发，但插件缓存目录可能在更新时改变。首次安装时把公开仓库克隆到稳定的本机目录（新安装默认 `~/Library/Application Support/FeishuCodexBridge`，已有 `~/Library/Application Support/FeishuCodexDesktopBridge` 或其他工作目录时优先核对并沿用），并只从稳定目录执行 `scripts/setup.py`、读取 `README.md`、安装 LaunchAgent。不要把常驻服务指向插件缓存目录。始终使用中文沟通。
+本 Skill 随插件分发，但插件缓存目录可能在更新时改变。首次安装时把公开仓库克隆到稳定的本机目录（新安装默认 `~/Library/Application Support/FeishuCodexBridge`，已有 `~/Library/Application Support/FeishuCodexDesktopBridge` 或其他工作目录时优先核对并沿用），并只从稳定目录执行 `scripts/setup.py`、读取 `README.zh-CN.md`、安装 LaunchAgent。不要把常驻服务指向插件缓存目录。始终使用中文沟通。
 
 ## 先识别当前状态
 
 确认 macOS、Codex Desktop 已安装并登录、`codex`、Python 3.11+、Node/npm 可用。缺少 Python 或 Node 时，优先用已安装的 Homebrew 补齐；若系统需要管理员密码或安装器确认，让用户完成该系统步骤。检查现有 `config.json`、飞书 CLI profile、Codex 项目和 LaunchAgent。若已有运行中的桥接，沿用它并补齐缺失步骤；不得覆盖已有飞书应用配置或另建同名服务。
 
-读取 README.md、docs/setup.md 和 docs/verification.md。新安装默认 app-server 文字问答。缺少 backend 的旧配置保留 desktop，先读 docs/desktop.md，不擅自迁移模式。项目配置、日志与 `.state/` 含私有数据，保持在本机且不提交仓库。App Secret 仅交给飞书 CLI 的安全存储，勿放入聊天、命令行参数、项目配置或日志。
+读取 README.zh-CN.md、docs/setup.md 和 docs/verification.md。旧版没有 README.zh-CN.md 时读取原 README.md。新安装默认 app-server 文字问答。缺少 backend 的旧配置保留 desktop，先读 docs/desktop.md，不擅自迁移模式。项目配置、日志与 `.state/` 含私有数据，保持在本机且不提交仓库。App Secret 仅交给飞书 CLI 的安全存储，勿放入聊天、命令行参数、项目配置或日志。
 
 ## 引导安装
 

@@ -23,10 +23,31 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(meta['name'], market['plugins'][0]['name'])
         self.assertEqual(meta['name'] + '@' + market['name'], PLUGIN)
         self.assertIn(PLUGIN, (ROOT / 'uninstall.command').read_text())
-        for name in ('README.md', 'README_EN.md'):
+        for name in ('README.md', 'README.zh-CN.md'):
             readme = (ROOT / name).read_text()
             self.assertIn(f'git clone {url}.git\ncd feishu-codex-bridge\n', readme)
         self.assertIn(url + '.git', (ROOT / 'skills/setup/SKILL.md').read_text())
+
+    def test_english_homepage_and_chinese_guide_link_to_each_other(self):
+        english = (ROOT / "README.md").read_text()
+        chinese = (ROOT / "README.zh-CN.md").read_text()
+        self.assertIn("[简体中文](README.zh-CN.md)", english.splitlines()[0])
+        self.assertIn("[English](README.md)", chinese.splitlines()[0])
+        for readme, setup in ((english, "docs/setup.en.md"), (chinese, "docs/setup.md")):
+            self.assertIn(f"({setup})", readme)
+            self.assertTrue((ROOT / setup).is_file())
+        self.assertIn("(README.md)", (ROOT / "README_EN.md").read_text())
+
+    def test_both_quick_starts_use_the_same_install_steps(self):
+        def commands(name):
+            # English readers get machine-readable status codes for the Chinese diagnostics.
+            return [line.removesuffix(" --json") if line.endswith("--doctor --json") else line
+                    for line in (ROOT / name).read_text().splitlines()
+                    if line.startswith(("npm ", "lark-cli ", "git ", "cd ", "python3 "))]
+
+        english = commands("README.md")
+        self.assertIn("python3 scripts/setup.py --install", english)
+        self.assertEqual(english, commands("README.zh-CN.md"))
 
     @unittest.skipUnless(shutil.which('zsh'), 'macOS installer requires zsh')
     def test_installer_defaults_to_main_and_respects_an_explicit_ref(self):
