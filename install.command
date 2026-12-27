@@ -5,6 +5,15 @@ set -euo pipefail
 marketplace="feishu-codex-bridge"
 plugin="feishu-codex-desktop-bridge@${marketplace}"
 
+ref_args=()
+if (( $# )); then
+  if [[ "$1" != "--ref" || $# != 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+    print -u2 "用法：./install.command [--ref 分支或标签]"
+    exit 2
+  fi
+  ref_args=(--ref "$2")
+fi
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
   print -u2 "当前桥接只支持 macOS Codex 桌面版。"
   exit 1
@@ -26,15 +35,18 @@ if [[ -z "${codex_bin}" ]]; then
 fi
 
 if ! "${codex_bin}" plugin marketplace list | grep -E '^feishu-codex-bridge[[:space:]]' >/dev/null; then
-  "${codex_bin}" plugin marketplace add bearea/feishu-codex-desktop-bridge
+  "${codex_bin}" plugin marketplace add bearea/feishu-codex-desktop-bridge "${ref_args[@]}"
+elif (( ${#ref_args} )); then
+  print -u2 "已有飞书插件源，未切换版本。请用 codex plugin marketplace list 核对，预览版可直接按 README 使用源码安装。"
+  exit 1
 fi
 
-if ! "${codex_bin}" plugin list | grep -E '^feishu-codex-desktop-bridge@feishu-codex-bridge[[:space:]]+installed' >/dev/null; then
+if ! "${codex_bin}" plugin list --marketplace "${marketplace}" | grep -E '^feishu-codex-desktop-bridge@feishu-codex-bridge[[:space:]]+installed' >/dev/null; then
   "${codex_bin}" plugin add "${plugin}"
 fi
 
 if ! open -b com.openai.codex; then
   print "插件已安装，但未能自动打开 Codex 桌面版。请手动打开应用。"
 fi
-print "插件已安装。请在 Codex 桌面版打开‘飞书接入 Codex 桌面版’，运行‘设置’向导。"
+print "插件已安装。请在 Codex 桌面版打开‘飞书接入 Codex’，运行‘设置’向导。"
 print "向导会带你完成飞书登录、机器人配置、后台服务安装和真实问答验收。"
