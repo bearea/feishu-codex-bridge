@@ -42,14 +42,18 @@ def cli_json(profile: str, *args: str, timeout: int = 30) -> dict:
     except ValueError:
         payload = None
     if result.returncode or not isinstance(payload, dict) or payload.get("ok") is not True:
-        error = (payload or {}).get("error") or {}
+        error = (payload.get("error") or {}) if isinstance(payload, dict) else {}
         if not error:
             try:
                 error = (json.loads(result.stderr) or {}).get("error") or {}
             except ValueError:
                 pass
         reason = error.get("subtype") or error.get("type") or f"exit {result.returncode}"
-        raise RuntimeError(f"Feishu document operation failed: {reason}")
+        code = error.get("code")
+        if not re.fullmatch(r"[a-zA-Z_-]{1,40}", str(reason)):
+            reason = f"exit {result.returncode}"
+        detail = f" ({code})" if isinstance(code, int) else ""
+        raise RuntimeError(f"Feishu document operation failed: {reason}{detail}")
     return payload
 
 

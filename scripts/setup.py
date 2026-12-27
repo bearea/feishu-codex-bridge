@@ -57,6 +57,12 @@ def attachment_mcp_toml(project: Path, profile: str) -> str:
 def ensure_global_attachment_mcp(project: Path, profile: str) -> None:
     """Desktop may ignore project MCP config; add one validated user-level entry."""
     path = Path.home() / ".codex" / "config.toml"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not path.exists():
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+                       "w", encoding="utf-8") as stream:
+            stream.write(attachment_mcp_toml(project, profile))
+        return
     source = path.read_text(encoding="utf-8")
     current = tomllib.loads(source).get("mcp_servers", {}).get("futou_attachment")
     expected = attachment_mcp_spec(project, profile)
@@ -71,8 +77,9 @@ def ensure_global_attachment_mcp(project: Path, profile: str) -> None:
     shutil.copy2(path, backup)
     temporary = path.with_name("config.toml.futou.tmp")
     try:
-        temporary.write_text(updated, encoding="utf-8")
-        temporary.chmod(0o600)
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+                       "w", encoding="utf-8") as stream:
+            stream.write(updated)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

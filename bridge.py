@@ -482,7 +482,7 @@ def assert_turn_security(thread_id: str, turn_id: str, *, approved_action: bool 
                 {str(Path(path).resolve()) for path in roots} != expected_roots):
             raise RuntimeError("Codex Desktop granted unexpected write roots")
         return
-    if found.get("active_permission_profile", {}).get("id") != PERMISSION_PROFILE:
+    if ((found.get("active_permission_profile") or {}).get("id") or "") != PERMISSION_PROFILE:
         raise RuntimeError("Codex Desktop selected an unexpected permission profile")
     profile = found.get("permission_profile") or {}
     if PERMISSION_PROFILE:
@@ -502,8 +502,11 @@ def assert_turn_security(thread_id: str, turn_id: str, *, approved_action: bool 
         for additional in ADDITIONAL_PRODUCT_READ_PATHS:
             if str(Path(additional).resolve() / "src") not in readable_paths:
                 raise RuntimeError("Codex Desktop did not grant an additional product read scope")
-    elif found.get("sandbox_policy", {}).get("type") != "read-only":
-        raise RuntimeError("Codex Desktop did not apply read-only mode")
+    else:
+        sandbox = found.get("sandbox_policy") or {}
+        if (sandbox.get("type") != "read-only"
+                or sandbox.get("network_access", sandbox.get("networkAccess", False)) is not False):
+            raise RuntimeError("Codex Desktop did not apply read-only mode")
 
 
 def find_message_turn(turns: list[dict], message_id: str) -> dict | None:
