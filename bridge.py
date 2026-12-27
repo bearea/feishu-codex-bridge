@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from bridge_config import attachments_enabled, backend, groups_enabled, validate
+from text_session import answer_question
 from desktop_ipc import DesktopIpc, DesktopIpcError
 from bot_channel import BotChannel, BotPolicy, own_bot_id, reply_text as bot_reply_text
 from im_attachments import file_refs
@@ -57,6 +59,8 @@ def setting(name: str, default: str = "") -> str:
 _project_path = Path(setting("project_dir", "./feishu-message")).expanduser()
 SESSION_CWD = (_project_path if _project_path.is_absolute() else ROOT / _project_path).resolve()
 DATA_DIR = ROOT / ".state"
+if backend(CONFIG) == "app-server":
+    DATA_DIR = DATA_DIR / "app-server"
 STATE = DATA_DIR / "replied_message_ids.json"
 OUTBOX = DATA_DIR / "pending_audits.json"
 THREADS = DATA_DIR / "live_threads.json"
@@ -252,9 +256,9 @@ def question_for_policy(question: str, event: dict) -> str:
 
 def new_session_request(question: str) -> tuple[bool, str]:
     text = question.strip()
-    if text in ("新会话", "重新开始", "换个话题", "从头开始", "开启新会话"):
+    if text in ("/new", "新会话", "重新开始", "换个话题", "从头开始", "开启新会话"):
         return True, ""
-    for prefix in ("/新会话 ", "新会话：", "重新开始：", "换个话题：", "从头开始：", "开启新会话："):
+    for prefix in ("/new ", "/新会话 ", "新会话：", "重新开始：", "换个话题：", "从头开始：", "开启新会话："):
         if text.startswith(prefix):
             return True, text[len(prefix):].strip()
     return False, text
@@ -604,6 +608,10 @@ def review_answer(message_id: str, record: dict, outbox: dict[str, dict]) -> str
                        record.get("input_review_decision") == "allow" else record.get("question", ""))
     policy = export_decision(answer, question=policy_question,
                              unsupported_tool=record.get("unsupported_tool", True))
+    if backend(CONFIG) == "app-server":
+        if policy != "auto" or record.get("source_excerpt_detected") is not False:
+            return "本次答复未发送。内容需要人工核对，请改问不含敏感信息的产品问题。"
+        return answer
     if record.get("review_decision") == "allow":
         if len(answer) > 9000:
             raise ReviewPending("original answer is too long for Feishu; waiting for a shorter replacement")
@@ -721,6 +729,21 @@ def review_request(message_id: str, record: dict, threads: dict[str, str],
 def ask_codex(message_id: str, record: dict, threads: dict[str, str], outbox: dict[str, dict],
               *, prepare_only: bool = False) -> str:
     key = thread_key(record)
+    if backend(CONFIG) == "app-server":
+        if prepare_only or record.get("operation_approved"):
+            raise RuntimeError("Desktop approvals cannot be used in app-server mode")
+
+        def remember(thread_id: str) -> None:
+            record["codex_thread_id"] = thread_id
+            save_outbox(outbox)
+            threads[key] = thread_id
+            save_private_json(THREADS, threads)
+
+        return answer_question(
+            SESSION_CWD, record, record.get("codex_thread_id") or threads.get(key),
+            title=f"{BOT_DISPLAY_NAME}｜{new_session_request(record['question'])[1][:28]}",
+            model=MODEL, effort=REASONING_EFFORT, remember=remember)
+
     raw_time = str(record["create_time"])
     try:
         display_time = datetime.fromtimestamp(int(raw_time) / 1000, ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
@@ -902,14 +925,15 @@ def send_text(message_id: str, purpose: str, target_type: str, target: str, text
         check=False,
     )
     if result.returncode != 0:
-        detail = result.stderr[-500:] or result.stdout[-500:]
-        raise RuntimeError(f"Feishu send failed with status {result.returncode}: {detail}")
+        raise RuntimeError(f"Feishu send failed with status {result.returncode}")
     payload = json.loads(result.stdout)
     if payload.get("ok") is not True:
         raise RuntimeError(f"Feishu send rejected: {payload.get('error', {}).get('type', 'unknown')}")
     data = payload.get("data")
     sent_id = data.get("message_id") if isinstance(data, dict) else None
-    return sent_id if isinstance(sent_id, str) and sent_id.startswith("om_") else None
+    if not isinstance(sent_id, str) or not sent_id.startswith("om_"):
+        raise RuntimeError("Feishu did not confirm a message ID")
+    return sent_id
 
 
 def send_bot_reply(record: dict, text: str) -> str:
@@ -1141,11 +1165,21 @@ def post_manual_delivery_receipt(message_id: str, record: dict) -> str:
     return turn_id
 
 
+def in_scope(chat_type: str, sender: str) -> bool:
+    allowed = CONFIG.get("allowed_sender_ids", [])
+    if allowed and sender not in allowed:
+        return False
+    return chat_type != "group" or groups_enabled(CONFIG)
+
+
 def flush_outbox(outbox: dict[str, dict], done: set[str], threads: dict[str, str],
                  *, target_message_id: str | None = None) -> None:
     waiting_threads: set[str] = set()
     for message_id, record in list(outbox.items()):
         if target_message_id is not None and message_id != target_message_id:
+            continue
+        if record.get("source_type") != "bot" and not in_scope(
+                record.get("chat_type", ""), record.get("sender_id", "")):
             continue
         if record.get("source_type") == "bot":
             if not BOT_CHANNEL.can_reply(record):
@@ -1180,7 +1214,10 @@ def flush_outbox(outbox: dict[str, dict], done: set[str], threads: dict[str, str
             record["operation_request"] = bool(record["input_review_reason"] and
                                                is_prohibited_operation_request(question))
             save_outbox(outbox)
-        if record.get("input_review_reason"):
+        if record.get("input_review_reason") and backend(CONFIG) == "app-server":
+            record.update(answer="当前为只读问答，未处理这项请求。请改问产品用法或验收思路。",
+                          control_ack=True)
+        elif record.get("input_review_reason"):
             try:
                 approved = review_request(message_id, record, threads, outbox)
             except ReviewPending as exc:
@@ -1231,6 +1268,8 @@ def flush_outbox(outbox: dict[str, dict], done: set[str], threads: dict[str, str
                 save_outbox(outbox)
                 log(f"Feishu request declined by owner for {message_id}")
                 continue
+        if record.get("attachment_refs") and not attachments_enabled(CONFIG):
+            continue
         if record.get("attachment_refs") and not record.get("attachment_handles"):
             record["attachment_handles"] = register_attachments(
                 message_id, record["attachment_refs"])
@@ -1311,12 +1350,15 @@ def flush_outbox(outbox: dict[str, dict], done: set[str], threads: dict[str, str
         if record.get("withheld"):
             log(f"owner-authored Feishu reply was not sent for {message_id}")
         else:
-            log(f"answered in Codex and Feishu for message {message_id}")
+            action = "local response" if record.get("control_ack") else "Codex response"
+            log(f"Feishu accepted {action} for message {message_id}")
 
 
 def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[str, str]) -> None:
     comment_id = comment_notice_id(event)
     if comment_id:
+        if not in_scope("doc_comment", event.get("from_open_id", "")):
+            return
         if comment_id in done:
             return
         if comment_id in outbox:
@@ -1340,6 +1382,9 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
         return
     message_id = event.get("message_id") or event.get("id")
     if not isinstance(message_id, str) or not message_id.startswith("om_") or message_id in done:
+        return
+    if event.get("sender_type") == "user" and not in_scope(
+            event.get("chat_type", ""), event.get("sender_id", "")):
         return
     if message_id in outbox:
         flush_outbox(outbox, done, threads, target_message_id=message_id)
@@ -1385,22 +1430,35 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
     key = thread_key({"chat_type": event["chat_type"], "chat_id": chat_id,
                       "root_id": event.get("root_id"), "thread_id": event.get("thread_id"),
                       "message_id": message_id, "sender_id": str(event.get("sender_id") or "unknown")})
-    reset_session, question = new_session_request(question)
+    control = None
+    if not attachments_enabled(CONFIG) and (attachments or message_type not in ("text", "post")):
+        control = "当前未开启附件读取，请用文字描述问题。"
+    elif event["chat_type"] == "p2p" and message_type == "text":
+        if question == "/ping":
+            control = "桥接在线。消息收发正常；发一个产品问题可继续验证 Codex。"
+        elif question in ("/help", "帮助"):
+            control = ("直接发送产品问题，例如「订单页新增状态筛选，如何验收？」\n"
+                       "继续提问会沿用当前会话。\n"
+                       "/new 或 重新开始：切换到新会话，不删除历史。\n"
+                       "/ping 检查飞书消息收发，/help 查看帮助。")
+    reset_session, question = new_session_request(question) if not control else (False, question)
     if reset_session:
         threads.pop(key, None)
         save_private_json(THREADS, threads)
         if not question:
-            outbox[message_id] = {
-                "chat_id": chat_id, "sender_id": str(event.get("sender_id") or "unknown"),
-                "chat_type": event["chat_type"], "message_id": message_id,
-                "root_id": event.get("root_id"), "thread_id": event.get("thread_id"),
-                "question": "", "answer": "已开始新会话。下一条产品问题会进入新的 Codex 会话。",
-                "create_time": str(event.get("create_time") or "unknown"),
-                "sent": False, "control_ack": True,
-            }
-            save_outbox(outbox)
-            flush_outbox(outbox, done, threads, target_message_id=message_id)
-            return
+            control = "已开始新会话。下一条产品问题会进入新的 Codex 会话。"
+    if control:
+        outbox[message_id] = {
+            "chat_id": chat_id, "sender_id": str(event.get("sender_id") or "unknown"),
+            "chat_type": event["chat_type"], "message_id": message_id,
+            "root_id": event.get("root_id"), "thread_id": event.get("thread_id"),
+            "question": "", "answer": control,
+            "create_time": str(event.get("create_time") or "unknown"),
+            "sent": False, "control_ack": True,
+        }
+        save_outbox(outbox)
+        flush_outbox(outbox, done, threads, target_message_id=message_id)
+        return
     if not question:
         return
     policy_question = question_for_policy(question, event)
@@ -1499,7 +1557,8 @@ def main() -> None:
     for name in ("codex", "lark-cli"):
         if not shutil.which(name):
             raise RuntimeError(f"{name} is not available on PATH")
-    DATA_DIR.mkdir(mode=0o700, exist_ok=True)
+    validate(CONFIG)
+    DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     initialize_bot_channel()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -1574,7 +1633,7 @@ def main() -> None:
                         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                             log(f"answer delivery pending: {exc}")
                             next_outbox_retry = time.monotonic() + 15
-                    if time.monotonic() >= next_manual_scan:
+                    if backend(CONFIG) == "desktop" and time.monotonic() >= next_manual_scan:
                         try:
                             scan_manual_replies(outbox, done, manual_seen,
                                                 bootstrap=not manual_initialized,
