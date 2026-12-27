@@ -20,6 +20,10 @@ INSTRUCTIONS = (
 )
 
 
+class TurnFailed(RuntimeError):
+    """An ended turn cannot be completed by replaying its notification."""
+
+
 def completed_turn(rpc: Connection, thread_id: str, turn_id: str) -> dict:
     deadline = time.monotonic() + 360
     while True:
@@ -31,7 +35,7 @@ def completed_turn(rpc: Connection, thread_id: str, turn_id: str) -> dict:
         if (frame.get("method") == "turn/completed" and params.get("threadId") == thread_id
                 and turn.get("id") == turn_id):
             if turn.get("status") != "completed":
-                raise RuntimeError("Codex did not complete the turn")
+                raise TurnFailed("Codex did not complete the turn")
             break
     thread = rpc.call("thread/read", {"threadId": thread_id, "includeTurns": True})["thread"]
     for item in thread["turns"]:
@@ -101,6 +105,8 @@ def answer_question(root: Path, record: dict, existing: str | None, *, title: st
         items = turn.get("items", [])
         answer = next((item.get("text") for item in reversed(items)
                        if item.get("type") == "agentMessage" and item.get("phase") == "final_answer"), "")
+        if turn.get("status") in {"failed", "interrupted"}:
+            raise TurnFailed("Codex turn already ended")
         if turn.get("status") != "completed" or not answer:
             raise RuntimeError("No completed Codex answer")
         record["unsupported_tool"] = any(item.get("type") not in {

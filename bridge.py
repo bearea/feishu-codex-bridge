@@ -22,7 +22,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from bridge_config import attachments_enabled, backend, groups_enabled, validate
-from text_session import answer_question
+from text_session import TurnFailed, answer_question
 from desktop_ipc import DesktopIpc, DesktopIpcError
 from bot_channel import BotChannel, BotPolicy, own_bot_id, reply_text as bot_reply_text
 from im_attachments import file_refs
@@ -30,7 +30,7 @@ from attachment_store import register as register_attachments
 from comment_channel import (COMMENT_EVENT, comment_notice_id, load_comment_request,
                              publish_comment_answer)
 from manual_reply import classify_owner_message
-from privacy import (export_decision, has_long_verbatim_overlap,
+from privacy import (contains_secret, export_decision, has_long_verbatim_overlap,
                      is_prohibited_operation_request, normalize_answer, refusal_for_question,
                      unsupported_tool_used)
 
@@ -218,7 +218,8 @@ def thread_key(record: dict) -> str:
     if record.get("source_type") == "bot":
         return record["bot_topic_key"]
     if record["chat_type"] == "doc_comment":
-        return f"doc:{record['file_type']}:{record['file_token']}:{record['comment_id']}"
+        scope = "doc" if record.get("read_body", True) else "comment-only"
+        return f"{scope}:{record['file_type']}:{record['file_token']}:{record['comment_id']}"
     if record["chat_type"] == "p2p":
         return record["chat_id"]
     topic = record.get("root_id") or record.get("thread_id") or record["message_id"]
@@ -732,6 +733,7 @@ def review_request(message_id: str, record: dict, threads: dict[str, str],
 def ask_codex(message_id: str, record: dict, threads: dict[str, str], outbox: dict[str, dict],
               *, prepare_only: bool = False) -> str:
     key = thread_key(record)
+    mapped = None if record.get("detached") else threads.get(key)
     if backend(CONFIG) == "app-server":
         if prepare_only or record.get("operation_approved"):
             raise RuntimeError("Desktop approvals cannot be used in app-server mode")
@@ -739,11 +741,12 @@ def ask_codex(message_id: str, record: dict, threads: dict[str, str], outbox: di
         def remember(thread_id: str) -> None:
             record["codex_thread_id"] = thread_id
             save_outbox(outbox)
-            threads[key] = thread_id
-            save_private_json(THREADS, threads)
+            if not record.get("detached") and threads.get(key) in (None, thread_id):
+                threads[key] = thread_id
+                save_private_json(THREADS, threads)
 
         return answer_question(
-            SESSION_CWD, record, record.get("codex_thread_id") or threads.get(key),
+            SESSION_CWD, record, record.get("codex_thread_id") or mapped,
             title=f"{BOT_DISPLAY_NAME}｜{new_session_request(record['question'])[1][:28]}",
             model=MODEL, effort=REASONING_EFFORT, remember=remember)
 
@@ -752,7 +755,7 @@ def ask_codex(message_id: str, record: dict, threads: dict[str, str], outbox: di
         display_time = datetime.fromtimestamp(int(raw_time) / 1000, ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
         display_time = raw_time
-    thread_id = record.get("codex_thread_id") or threads.get(key)
+    thread_id = record.get("codex_thread_id") or mapped
     if not thread_id:
         if not record.get("sender_name"):
             record["sender_name"] = lookup_sender_name(record)
@@ -808,8 +811,9 @@ def ask_codex(message_id: str, record: dict, threads: dict[str, str], outbox: di
         record["codex_thread_id"] = thread_id
         record["project_bound"] = True
         save_outbox(outbox)
-        threads[key] = thread_id
-        save_private_json(THREADS, threads)
+        if not record.get("detached"):
+            threads[key] = thread_id
+            save_private_json(THREADS, threads)
         log(f"created empty Codex thread {thread_id} for Feishu key {key}")
         open_in_desktop(thread_id)
     else:
@@ -1168,203 +1172,222 @@ def post_manual_delivery_receipt(message_id: str, record: dict) -> str:
     return turn_id
 
 
+CREDENTIAL_NOTICE = "内容可能包含凭证，已停止处理。请先移除敏感值，再描述问题。"
+
+
 def in_scope(chat_type: str, sender: str) -> bool:
+    if chat_type == "doc_comment" and not COMMENT_EVENTS_ENABLED:
+        return False
     allowed = CONFIG.get("allowed_sender_ids", [])
     if allowed and sender not in allowed:
         return False
     return chat_type != "group" or groups_enabled(CONFIG)
 
 
+def notify_review_wait(message_id: str, record: dict, outbox: dict[str, dict]) -> None:
+    if not record.get("review_notice_sent") and record.get("source_type") != "bot":
+        if record.get("source_type") == "doc_comment":
+            sender = record.get("sender_id") or ""
+            if sender.startswith("ou_"):
+                send_text(message_id, "review-wait", "--user-id", sender,
+                          f"{BOT_DISPLAY_NAME} 已收到你在云文档中的提问，正在等待审核回复。")
+        else:
+            send_text(message_id, "review-wait", "--chat-id", record["chat_id"],
+                      "正在等待审核回复，审核完成后会继续答复。")
+        record["review_notice_sent"] = True
+        save_outbox(outbox)
+
+
 def flush_outbox(outbox: dict[str, dict], done: set[str], threads: dict[str, str],
                  *, target_message_id: str | None = None) -> None:
+    first_error = None
     waiting_threads: set[str] = set()
     for message_id, record in list(outbox.items()):
         if target_message_id is not None and message_id != target_message_id:
             continue
-        if record.get("source_type") != "bot" and not in_scope(
-                record.get("chat_type", ""), record.get("sender_id", "")):
-            continue
-        if record.get("source_type") == "bot":
-            if not BOT_CHANNEL.can_reply(record):
-                log(f"bot message paused outside the currently enabled scope: {message_id}")
-                continue
-            if not record.get("manual_reply"):
-                BOT_CHANNEL.register(record)
-                if record.get("delivery_message_id"):
-                    BOT_CHANNEL.delivered(record, record["delivery_message_id"])
-                save_bot_state()
-        pending_thread = record.get("codex_thread_id") or threads.get(thread_key(record))
-        if pending_thread in waiting_threads:
-            continue
-        if record.get("source_type") == "doc_comment":
-            record["bot_name"] = BOT_DISPLAY_NAME
-            record["read_body"] = CONFIG.get("comment_read_body", backend(CONFIG) == "desktop")
-            if not record["read_body"] and record.get("source_context"):
-                # A pending answer may already incorporate the document. Never send it
-                # after the operator has disabled body access.
-                log("Paused document reply created with broader read access")
-                continue
-        if record.get("source_type") == "doc_comment" and not record.get("comment_loaded"):
-            if time.time() < float(record.get("comment_retry_after") or 0):
-                continue
-            try:
-                question, document, is_whole, is_solved = load_comment_request(record, PROFILE)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-                # One inaccessible document must not stall unrelated IM questions.
-                log(f"Feishu comment not readable yet for {message_id}: {exc}")
-                record["comment_retry_after"] = time.time() + 60
-                save_outbox(outbox)
-                continue
-            record.pop("comment_retry_after", None)
-            record["question"] = question
-            record["source_context"] = document
-            record["is_whole"] = is_whole
-            record["is_solved"] = is_solved
-            record["comment_loaded"] = True
-            record["input_review_reason"] = refusal_for_question(question)
-            record["operation_request"] = bool(record["input_review_reason"] and
-                                               is_prohibited_operation_request(question))
+        try:
+            deliver_pending(message_id, record, outbox, done, threads, waiting_threads)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            # Preserve the caller's retry signal, but drain unrelated conversations.
+            first_error = first_error or exc
+            thread = record.get("codex_thread_id") or threads.get(thread_key(record))
+            if thread:
+                waiting_threads.add(thread)
+    if first_error:
+        raise first_error
+
+
+def deliver_pending(message_id: str, record: dict, outbox: dict[str, dict], done: set[str],
+                    threads: dict[str, str], waiting_threads: set[str]) -> None:
+    if record.get("source_type") != "bot" and not in_scope(
+            record.get("chat_type", ""), record.get("sender_id", "")):
+        return
+    if record.get("source_type") == "bot":
+        if not BOT_CHANNEL.can_reply(record):
+            log(f"bot message paused outside the currently enabled scope: {message_id}")
+            return
+        if not record.get("manual_reply"):
+            BOT_CHANNEL.register(record)
+            if record.get("delivery_message_id"):
+                BOT_CHANNEL.delivered(record, record["delivery_message_id"])
+            save_bot_state()
+    if record.get("source_type") == "doc_comment":
+        record["bot_name"] = BOT_DISPLAY_NAME
+        read_body = CONFIG.get("comment_read_body", backend(CONFIG) == "desktop")
+        # Old pending items predate the option and may already include document text.
+        if not read_body and (record.get("read_body", True) or record.get("source_context")):
+            return
+        record.setdefault("read_body", read_body)
+    pending_thread = record.get("codex_thread_id") or threads.get(thread_key(record))
+    if pending_thread in waiting_threads:
+        return
+    if record.get("source_type") == "doc_comment" and not record.get("comment_loaded"):
+        if time.time() < float(record.get("comment_retry_after") or 0):
+            return
+        try:
+            question, document, is_whole, is_solved = load_comment_request(record, PROFILE)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+            # One inaccessible document must not stall unrelated IM questions.
+            log(f"Feishu comment not readable yet for {message_id}: {exc}")
+            record["comment_retry_after"] = time.time() + 60
             save_outbox(outbox)
-        if record.get("input_review_reason") and backend(CONFIG) == "app-server":
-            record.update(answer="当前为只读问答，未处理这项请求。请改问产品用法或验收思路。",
-                          control_ack=True)
-        elif record.get("input_review_reason"):
-            try:
-                approved = review_request(message_id, record, threads, outbox)
-            except ReviewPending as exc:
-                log(str(exc))
-                if not record.get("review_notice_sent") and record.get("source_type") != "bot":
-                    if record.get("source_type") == "doc_comment":
-                        sender = record.get("sender_id") or ""
-                        if sender.startswith("ou_"):
-                            send_text(message_id, "review-wait", "--user-id", sender,
-                                      f"{BOT_DISPLAY_NAME} 已收到你在云文档中的提问，正在等待审核回复。")
-                    else:
-                        send_text(message_id, "review-wait", "--chat-id", record["chat_id"],
-                                  "正在等待审核回复，审核完成后会继续答复。")
-                    record["review_notice_sent"] = True
-                    save_outbox(outbox)
-                if record.get("codex_thread_id"):
-                    waiting_threads.add(record["codex_thread_id"])
-                continue
-            if not approved:
-                if not record.get("sent"):
-                    notice = ("这次请求未获批准，已停止处理；没有执行任何操作。"
-                              "你可以改问产品现状、风险或实施建议。")
-                    if record.get("source_type") == "doc_comment":
-                        sender = str(record.get("sender_id") or "")
-                        if not sender.startswith("ou_"):
-                            raise RuntimeError("Cannot notify a declined document comment without a valid sender")
-                        sent_id = send_text(message_id, "review-denied", "--user-id", sender, notice)
-                    elif record.get("source_type") == "bot":
-                        sent_id = send_bot_reply(record, notice)
-                        BOT_CHANNEL.delivered(record, sent_id)
-                        save_bot_state()
-                    else:
-                        sent_id = send_text(message_id, "review-denied", "--chat-id",
-                                            record["chat_id"], notice)
-                    if not isinstance(sent_id, str) or not sent_id.startswith("om_"):
-                        raise RuntimeError("Feishu did not confirm the declined-request notice")
-                    record["delivery_message_id"] = sent_id
-                    record["sent"] = True
-                    record["withheld"] = True
-                    record["withheld_reason"] = "未处理：机主选择了不处理；拒绝通知已发送到飞书。"
-                    save_outbox(outbox)
-                if not record.get("receipt_turn_id"):
-                    record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
-                    save_outbox(outbox)
-                done.add(message_id)
-                save_done(done)
-                del outbox[message_id]
-                save_outbox(outbox)
-                log(f"Feishu request declined by owner for {message_id}")
-                continue
-        if record.get("attachment_refs") and not attachments_enabled(CONFIG):
-            continue
-        if record.get("attachment_refs") and not record.get("attachment_handles"):
-            record["attachment_handles"] = register_attachments(
-                message_id, record["attachment_refs"])
-            save_outbox(outbox)
-        if not record.get("answer"):
-            record["answer"] = ask_codex(message_id, record, threads, outbox)
-            save_outbox(outbox)
-        pending_thread = record.get("codex_thread_id") or pending_thread
-        if not record["sent"]:
-            try:
-                export_text = review_answer(message_id, record, outbox)
-            except ReviewPending as exc:
-                log(str(exc))
-                if not record.get("review_notice_sent") and record.get("source_type") != "bot":
-                    if record.get("source_type") == "doc_comment":
-                        sender = record.get("sender_id") or ""
-                        if sender.startswith("ou_"):
-                            send_text(message_id, "review-wait", "--user-id", sender,
-                                      f"{BOT_DISPLAY_NAME} 已收到你在云文档中的提问，正在等待审核回复。")
-                    else:
-                        send_text(message_id, "review-wait", "--chat-id", record["chat_id"],
-                                  "正在等待审核回复，审核完成后会继续答复。")
-                    record["review_notice_sent"] = True
-                    save_outbox(outbox)
-                if pending_thread:
-                    waiting_threads.add(pending_thread)
-                continue
-            if export_text is None:
+            return
+        record.pop("comment_retry_after", None)
+        if contains_secret(question) or contains_secret(document):
+            question, document = "", ""
+            record.update(control_ack=True, answer=CREDENTIAL_NOTICE)
+        record["question"] = question
+        record["source_context"] = document
+        record["is_whole"] = is_whole
+        record["is_solved"] = is_solved
+        record["comment_loaded"] = True
+        record["input_review_reason"] = refusal_for_question(question)
+        record["operation_request"] = bool(record["input_review_reason"] and
+                                           is_prohibited_operation_request(question))
+        save_outbox(outbox)
+    if contains_secret(record.get("question") or "") or contains_secret(record.get("source_context") or ""):
+        record.update(control_ack=True, answer=CREDENTIAL_NOTICE)
+    elif record.get("input_review_reason") and backend(CONFIG) == "app-server":
+        record.update(answer="当前为只读问答，未处理这项请求。请改问产品用法或验收思路。",
+                      control_ack=True)
+    elif record.get("input_review_reason"):
+        try:
+            approved = review_request(message_id, record, threads, outbox)
+        except ReviewPending as exc:
+            log(str(exc))
+            notify_review_wait(message_id, record, outbox)
+            if record.get("codex_thread_id"):
+                waiting_threads.add(record["codex_thread_id"])
+            return
+        if not approved:
+            if not record.get("sent"):
+                notice = ("这次请求未获批准，已停止处理；没有执行任何操作。"
+                          "你可以改问产品现状、风险或实施建议。")
+                if record.get("source_type") == "doc_comment":
+                    sender = str(record.get("sender_id") or "")
+                    if not sender.startswith("ou_"):
+                        raise RuntimeError("Cannot notify a declined document comment without a valid sender")
+                    sent_id = send_text(message_id, "review-denied", "--user-id", sender, notice)
+                elif record.get("source_type") == "bot":
+                    sent_id = send_bot_reply(record, notice)
+                    BOT_CHANNEL.delivered(record, sent_id)
+                    save_bot_state()
+                else:
+                    sent_id = send_text(message_id, "review-denied", "--chat-id",
+                                        record["chat_id"], notice)
+                if not isinstance(sent_id, str) or not sent_id.startswith("om_"):
+                    raise RuntimeError("Feishu did not confirm the declined-request notice")
+                record["delivery_message_id"] = sent_id
                 record["sent"] = True
                 record["withheld"] = True
-                record["withheld_reason"] = "未发送：机主在本会话选择了不发送。"
+                record["withheld_reason"] = "未处理：机主选择了不处理；拒绝通知已发送到飞书。"
                 save_outbox(outbox)
-                if record.get("manual_reply") or record.get("review_turn_id"):
-                    record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
-                    save_outbox(outbox)
-                done.add(message_id)
-                save_done(done)
-                del outbox[message_id]
+            if not record.get("receipt_turn_id"):
+                record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
                 save_outbox(outbox)
-                log(f"Feishu answer declined by owner for {message_id}")
-                continue
-            if record.get("source_type") == "doc_comment":
-                if (record.get("is_solved") or
-                        (record.get("is_whole") and record.get("file_type") not in
-                         {"doc", "docx", "file"})):
-                    sender = record.get("sender_id") or ""
-                    if not sender.startswith("ou_"):
-                        raise RuntimeError("Cannot deliver a document comment answer without a valid sender")
-                    send_text(message_id, "comment-fallback", "--user-id", sender,
-                              f"{BOT_DISPLAY_NAME} 回复云文档评论 {record['comment_id']}：\n{export_text}")
-                else:
-                    publish_comment_answer(record, PROFILE, export_text)
-            elif record.get("source_type") == "bot":
-                sent_id = send_bot_reply(record, export_text)
-                record["delivery_message_id"] = sent_id
-                save_outbox(outbox)
-                BOT_CHANNEL.delivered(record, sent_id)
-                save_bot_state()
-            else:
-                sent_id = send_text(message_id, "manual" if record.get("manual_reply") else "reply",
-                                    "--chat-id", record["chat_id"], export_text)
-                record["delivery_message_id"] = sent_id
-                if (record.get("chat_type") == "group" and not record.get("manual_reply")
-                        and isinstance(sent_id, str) and record.get("codex_thread_id")):
-                    threads[reply_route_key(record["chat_id"], sent_id, record["sender_id"])] = (
-                        record["codex_thread_id"])
-                    save_private_json(THREADS, threads)
-            record["sent"] = True
+            done.add(message_id)
+            save_done(done)
+            del outbox[message_id]
             save_outbox(outbox)
-        if (record.get("manual_reply") or record.get("review_turn_id") or
-                record.get("input_review_turn_id")) and not record.get("receipt_turn_id"):
-            record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
-            save_outbox(outbox)
-        done.add(message_id)
-        save_done(done)
-        del outbox[message_id]
+            log(f"Feishu request declined by owner for {message_id}")
+            return
+    if record.get("attachment_refs") and not attachments_enabled(CONFIG):
+        return
+    if record.get("attachment_refs") and not record.get("attachment_handles"):
+        record["attachment_handles"] = register_attachments(
+            message_id, record["attachment_refs"])
         save_outbox(outbox)
-        if record.get("withheld"):
-            log(f"owner-authored Feishu reply was not sent for {message_id}")
+    if not record.get("answer"):
+        try:
+            record["answer"] = ask_codex(message_id, record, threads, outbox)
+        except TurnFailed:
+            record.update(control_ack=True, answer="Codex 未能完成本次问答，请稍后重新提问。")
+        save_outbox(outbox)
+    pending_thread = record.get("codex_thread_id") or pending_thread
+    if not record["sent"]:
+        try:
+            export_text = review_answer(message_id, record, outbox)
+        except ReviewPending as exc:
+            log(str(exc))
+            notify_review_wait(message_id, record, outbox)
+            if pending_thread:
+                waiting_threads.add(pending_thread)
+            return
+        if export_text is None:
+            record["sent"] = True
+            record["withheld"] = True
+            record["withheld_reason"] = "未发送：机主在本会话选择了不发送。"
+            save_outbox(outbox)
+            if record.get("manual_reply") or record.get("review_turn_id"):
+                record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
+                save_outbox(outbox)
+            done.add(message_id)
+            save_done(done)
+            del outbox[message_id]
+            save_outbox(outbox)
+            log(f"Feishu answer declined by owner for {message_id}")
+            return
+        if record.get("source_type") == "doc_comment":
+            if (record.get("is_solved") or
+                    (record.get("is_whole") and record.get("file_type") not in
+                     {"doc", "docx", "file"})):
+                sender = record.get("sender_id") or ""
+                if not sender.startswith("ou_"):
+                    raise RuntimeError("Cannot deliver a document comment answer without a valid sender")
+                send_text(message_id, "comment-fallback", "--user-id", sender,
+                          f"{BOT_DISPLAY_NAME} 回复云文档评论 {record['comment_id']}：\n{export_text}")
+            else:
+                publish_comment_answer(record, PROFILE, export_text)
+        elif record.get("source_type") == "bot":
+            sent_id = send_bot_reply(record, export_text)
+            record["delivery_message_id"] = sent_id
+            save_outbox(outbox)
+            BOT_CHANNEL.delivered(record, sent_id)
+            save_bot_state()
         else:
-            action = "local response" if record.get("control_ack") else "Codex response"
-            log(f"Feishu accepted {action} for message {message_id}")
-
-
+            sent_id = send_text(message_id, "manual" if record.get("manual_reply") else "reply",
+                                "--chat-id", record["chat_id"], export_text)
+            record["delivery_message_id"] = sent_id
+            if (record.get("chat_type") == "group" and not record.get("manual_reply")
+                    and isinstance(sent_id, str) and record.get("codex_thread_id")):
+                threads[reply_route_key(record["chat_id"], sent_id, record["sender_id"])] = (
+                    record["codex_thread_id"])
+                save_private_json(THREADS, threads)
+        record["sent"] = True
+        save_outbox(outbox)
+    if (record.get("manual_reply") or record.get("review_turn_id") or
+            record.get("input_review_turn_id")) and not record.get("receipt_turn_id"):
+        record["receipt_turn_id"] = post_manual_delivery_receipt(message_id, record)
+        save_outbox(outbox)
+    done.add(message_id)
+    save_done(done)
+    del outbox[message_id]
+    save_outbox(outbox)
+    if record.get("withheld"):
+        log(f"owner-authored Feishu reply was not sent for {message_id}")
+    else:
+        action = "local response" if record.get("control_ack") else "Codex response"
+        log(f"Feishu accepted {action} for message {message_id}")
 def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[str, str]) -> None:
     comment_id = comment_notice_id(event)
     if comment_id:
@@ -1377,6 +1400,7 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
             return
         record = {
             "source_type": "doc_comment", "chat_type": "doc_comment",
+            "read_body": CONFIG.get("comment_read_body", backend(CONFIG) == "desktop"),
             "chat_id": f"doc:{event['file_type']}:{event['file_token']}:{event['comment_id']}",
             "file_type": event["file_type"], "file_token": event["file_token"],
             "comment_id": event["comment_id"], "reply_id": event.get("reply_id"),
@@ -1405,6 +1429,8 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
         save_bot_state()
         if record is None:
             log(f"ignored bot message {message_id}: {reason}")
+            return
+        if contains_secret(record["question"]):
             return
         risk_reason = refusal_for_question(record["question"])
         record.update(input_review_reason=risk_reason,
@@ -1442,7 +1468,9 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
                       "root_id": event.get("root_id"), "thread_id": event.get("thread_id"),
                       "message_id": message_id, "sender_id": str(event.get("sender_id") or "unknown")})
     control = None
-    if not attachments_enabled(CONFIG) and (attachments or message_type not in ("text", "post")):
+    if contains_secret(question):
+        control = CREDENTIAL_NOTICE
+    elif not attachments_enabled(CONFIG) and (attachments or message_type not in ("text", "post")):
         control = "当前未开启附件读取，请用文字描述问题。"
     elif event["chat_type"] == "p2p" and message_type == "text":
         if question == "/ping":
@@ -1454,6 +1482,15 @@ def handle(event: dict, done: set[str], outbox: dict[str, dict], threads: dict[s
                        "/ping 检查飞书消息收发，/help 查看帮助。")
     reset_session, question = new_session_request(question) if not control else (False, question)
     if reset_session:
+        # Late retries belong to the old context, even if they have not started yet.
+        for pending in outbox.values():
+            if (pending.get("chat_id") == chat_id and not pending.get("detached")
+                    and thread_key(pending) == key):
+                pending["detached"] = True
+                if not pending.get("codex_thread_id"):
+                    pending["codex_thread_id"] = threads.get(key)
+        if outbox:
+            save_outbox(outbox)
         threads.pop(key, None)
         save_private_json(THREADS, threads)
         if not question:

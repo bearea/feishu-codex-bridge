@@ -19,6 +19,9 @@ EVENT = {
 
 
 class CommentChannelTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(bridge, "COMMENT_EVENTS_ENABLED", True))
+
     def test_only_explicit_bot_mention_is_a_request(self):
         self.assertEqual(comment_notice_id(EVENT),
                          "dc:docx:DocxTokenExample1234567890:1111111111111111111:2222222222222222222")
@@ -202,6 +205,23 @@ class CommentChannelTests(unittest.TestCase):
 
 
 class CommentPrivacyTests(unittest.TestCase):
+    def test_disabled_comments_pause_pending_reads_and_ignore_new_mentions(self):
+        pending = {"source_type": "doc_comment", "chat_type": "doc_comment", "chat_id": "old",
+                   "file_type": "docx", "file_token": "token", "comment_id": "old"}
+        outbox = {"old": pending}
+        with patch.object(bridge, "COMMENT_EVENTS_ENABLED", False), \
+                patch.object(bridge, "save_outbox"), \
+                patch.object(bridge, "load_comment_request", side_effect=AssertionError("unexpected read")):
+            bridge.handle(EVENT, set(), outbox, {})
+            bridge.flush_outbox(outbox, set(), {})
+        self.assertEqual(list(outbox), ["old"])
+
+    def test_comment_only_mode_cannot_reuse_threads_with_document_access(self):
+        record = {**EVENT, "chat_type": "doc_comment", "read_body": True}
+        self.assertNotEqual(bridge.thread_key(record),
+                            bridge.thread_key({**record, "read_body": False}))
+
+
     def test_comment_without_body_uses_no_docx_scope(self):
         record = {**EVENT, 'read_body': False}
         payload = {'data': {'items': [{'comment_id': EVENT['comment_id'], 'reply_list': {

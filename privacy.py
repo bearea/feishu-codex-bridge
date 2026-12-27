@@ -71,6 +71,7 @@ SOURCE_CODE_PATTERNS = (
 
 # These are never suitable for an IM answer, even after a review click.
 SECRET_PATTERNS = (
+    re.compile(r"(?:密码|密钥|令牌|访问凭证|app[_ -]?secret)\s*[:：=]\s*[^\s,;，；]{6,}", re.I),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", re.I),
     re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret[_-]?key)\s*[:=]\s*[^\s,;]{6,}"),
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"),
@@ -117,10 +118,14 @@ def is_sensitive_request(question: str) -> bool:
     return any(pattern.search(question) for pattern in SENSITIVE_REQUEST_PATTERNS)
 
 
+def contains_secret(text: str) -> bool:
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+
+
 def refusal_for_question(question: str) -> str | None:
     if is_personal_question(question):
         return PERSONAL_REFUSAL
-    if is_sensitive_request(question):
+    if contains_secret(question) or is_sensitive_request(question):
         return SENSITIVE_REFUSAL
     if is_prohibited_operation_request(question):
         return OPERATION_REFUSAL
@@ -220,7 +225,7 @@ def export_decision(answer: str, *, question: str = "", unsupported_tool: bool =
         return "block"
     if refusal_for_question(question) or unsupported_tool:
         return "block"
-    if any(pattern.search(answer) for pattern in SECRET_PATTERNS):
+    if contains_secret(answer):
         return "block"
     if any(pattern.search(answer) for pattern in PERSONAL_OUTPUT_PATTERNS):
         return "block"

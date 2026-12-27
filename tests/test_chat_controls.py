@@ -78,3 +78,47 @@ class ChatControlTests(unittest.TestCase):
         self.assertEqual(len(self.messages), 1)
         self.assertIn('未发送', self.messages[0])
         self.assertNotIn('example', self.messages[0])
+
+    def test_pasted_credential_is_not_forwarded_to_codex_or_saved_in_the_outbox(self):
+        self.handle('登录故障，password=FICTIONAL_DEMO_VALUE 是什么情况？')
+        self.assertEqual(len(self.messages), 1)
+        self.assertNotIn('FICTIONAL', self.messages[0])
+        self.assertIn('凭证', self.messages[0])
+        self.assertEqual(self.threads['oc_demo'], 'prior')
+        self.assertFalse(self.outbox)
+
+    def test_reset_cannot_be_undone_by_a_delayed_retry(self):
+        pending = {'message_id':'om_previous', 'chat_type':'p2p', 'chat_id':'oc_demo',
+                   'sender_id':'ou_owner', 'question':'订单怎么验收？', 'sent':False,
+                   'codex_thread_id':'prior'}
+        self.outbox['om_previous'] = pending
+        self.handle('/new')
+        self.threads['oc_demo'] = 'new'
+        def retry(*args, remember, **kw):
+            remember('prior')
+            pending.update(unsupported_tool=False, source_excerpt_detected=False)
+            return '请检查订单状态'
+        with patch.object(bridge, 'answer_question', side_effect=retry):
+            bridge.flush_outbox(self.outbox, self.done, self.threads)
+        self.assertEqual(self.threads['oc_demo'], 'new')
+
+    def test_a_failed_model_turn_does_not_starve_another_chat(self):
+        self.outbox['om_broken'] = {'chat_type':'p2p', 'chat_id':'oc_broken', 'sender_id':'ou_owner',
+                                    'message_id':'om_broken', 'question':'如何验收？', 'sent':False}
+        self.outbox['om_ready'] = {'chat_type':'p2p', 'chat_id':'oc_demo', 'sender_id':'ou_owner',
+                                   'message_id':'om_ready', 'answer':'正常回信', 'control_ack':True, 'sent':False}
+        with patch.object(bridge, 'answer_question', side_effect=RuntimeError('no answer')):
+            with self.assertRaisesRegex(RuntimeError, 'no answer'):
+                bridge.flush_outbox(self.outbox, self.done, self.threads)
+        self.assertEqual(self.messages, ['正常回信'])
+        self.assertEqual(list(self.outbox), ['om_broken'])
+
+    def test_a_terminal_failure_returns_a_safe_notice_once(self):
+        from text_session import TurnFailed
+        with patch.object(bridge, 'answer_question', side_effect=TurnFailed('sensitive diagnostics')):
+            self.handle('怎么验收？')
+            self.handle('怎么验收？', message_id='om_0')
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn('未能完成', self.messages[0])
+        self.assertNotIn('diagnostics', self.messages[0])
+        self.assertFalse(self.outbox)
