@@ -4,13 +4,30 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.11'
+          - os: ubuntu-latest
+            python: '3.12'
+          - os: macos-latest
+            python: '3.12'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - run: python -m compileall -q bridge.py desktop_ipc.py scripts/setup.py
+          python-version: ${{ matrix.python }}
+      - run: python -m compileall -q *.py scripts tests
       - run: python -m unittest discover -s tests -v
+      - if: runner.os == 'macOS'
+        run: |
+          zsh -n install.command
+          zsh -n uninstall.command

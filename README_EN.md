@@ -1,21 +1,63 @@
-# Feishu to Codex Desktop Bridge
+# Feishu Codex Bridge
 
-Experimental macOS bridge that routes Feishu bot messages into **native Codex Desktop chats**, keeps questions and answers in a local Codex project, and replies in Feishu. Follow-up messages reuse the same chat; `新会话：` starts a new one.
+Ask a product question in a Feishu direct message and follow up from your phone. Your Mac runs the Codex session, sends the answer back to Feishu and keeps both turns in a local Codex project.
 
-An optional document-comment channel receives explicit `@bot` mentions through `drive.notice.comment_add_v1`. It reads the mentioned comment and, for accessible Docx files, the document body using the bot's own permissions. Each document comment has a separate native Codex chat. Local comments get an in-place reply; whole-document comments require a new linked whole-document comment because Feishu does not allow replies to them. One whole-document Docx comment has passed a live end-to-end test on a Mac: Feishu comment → native Codex chat → Feishu comment answer. Other document types and a clean-install setup remain unverified. New installations still need comment scopes, event subscription, document access, and publication. The repository can build a temporary pinned Feishu CLI with comment-event support without replacing the system CLI. See the Chinese guide for setup.
+[简体中文](README.md) · [Setup and troubleshooting in Chinese](docs/setup.md) · [Test notes](docs/verification.md) · [Contributing](CONTRIBUTING.md)
 
-Only deliberate bot interactions are treated as questions. Ordinary document edits, member changes, and read receipts are ignored. Custom bot menus and interactive cards are not currently configured, so their events have no request flow yet.
+![Two live Feishu messages and their matching Codex turns in a redacted recording](docs/media/feishu-codex.gif)
 
-The repository now includes a desktop-only Codex plugin with an onboarding skill. On a Mac with Codex CLI, run `curl -fsSL https://raw.githubusercontent.com/bearea/feishu-codex-desktop-bridge/main/install.command | zsh`, then open the plugin setup flow in Codex Desktop. The installer adds the plugin; the guided flow handles Feishu app creation, browser configuration, local service setup, and real-message validation. A fresh-machine, fresh-tenant end-to-end installation has **not yet been validated**. Feishu login and organization approval still require the appropriate person.
+[18-second MP4](docs/media/feishu-codex.mp4). The recording uses a redacted view of real Feishu messages and Codex history, with waiting time shortened. The split screen is a recording aid. You use your own Feishu and Codex clients.
 
-This repository implements the Feishu adapter only. The core pattern can be adapted to Slack, Teams, and other messaging platforms, but those adapters are **not implemented**. It uses an undocumented Codex Desktop IPC protocol and the current app-server's `project/list`, `thread/start.projectId`, and `thread/metadata/update` methods for automatic sidebar grouping. It no longer needs a separate controller chat. Cloning and filling in Feishu credentials alone does not guarantee the exact desktop experience.
+> **First question** — An unpaid order closes after 15 minutes. I placed it at 14:10. When does it close?
+>
+> **Codex** — At 14:25 if unpaid.
+>
+> **Follow-up** — What if I paid at 14:24?
+>
+> **Codex** — The payment was on time, so the order stays open.
 
-The optional local read profile can let bot chats inspect a specified product repository. Read-only Codex chat history access can also be enabled. General product answers, including safe summaries of authorized sources, reply automatically after local checks. Risky requests, including personal/private-project inquiries and code execution or service changes, first wait for per-request owner approval **in the same native Codex chat**. Flagged outgoing answers also wait for a native review: send the original answer, enter a complete replacement, or send nothing. External Feishu messages cannot substitute for an owner review-widget reply. Automated checks can miss confidential facts. See the Chinese guide for profile installation and test steps.
+## What you need
 
-When a human question needs review, the bot sends one waiting message to the originating Feishu chat. Bot-to-bot questions do not generate waiting notices, which could otherwise trigger more automatic replies. The owner can write a clear natural-language request in the matching Codex chat to send a manual reply back to Feishu; the specified text is sent without an extra owner label. An ephemeral Codex classification pass extracts only an explicit outgoing message; ambiguous requests and draft requests remain local. Declining a review sends no rejection message to Feishu. Clearing Feishu's visible chat history does not reset the bridge's chat ID mapping; send `重新开始` or `重新开始：新问题` to start a new Codex chat.
+An awake, online Mac with a logged-in GUI session, Python 3.11+, Node.js, a signed-in Codex CLI and a Feishu custom app. The bot receives events over a persistent connection. No public webhook is needed. The live test covered the app owner's Feishu account. Other tenants and international Lark deployments may differ.
 
-Answers may be as detailed as the question requires. Source code, exact source paths, and verbatim excerpts require owner review before delivery. The default model is `gpt-6.1-sol` at `high` reasoning effort. Desktop loads each new chat once to acquire ownership; follow-up turns and reviews reuse that chat without repeated navigation.
+Start with a private test bot available only to you. The configured model receives your questions. Local sessions, the delivery queue and logs can contain private data. Use synthetic examples first.
 
-Optional bot-to-bot questions use the existing Feishu event connection. Set `bot_messages_enabled` to `true`; the application needs `im:message.group_at_msg.include_bot:readonly`. Only group text/post messages with a real mention of this bot are accepted. Configure `bot_allowed_chat_ids` and `bot_allowed_sender_ids` to restrict groups and peers; empty lists accept any other bot that explicitly mentions this bot in a joined group. Replies quote the incoming message and mention its verified sender. The same group, peer, and reply chain reuse one Codex chat. Persistent topic counters default to three automatic turns per topic and six messages per peer per minute, with a 30-minute topic lifetime. Simple acknowledgements close a topic without another reply. The feature is disabled by default. Local tests do not replace a real two-bot acceptance test; see the Chinese guide for configuration and verification.
+## Try the preview
 
-See the [Chinese setup guide](README.md) for architecture, prerequisites, installation, validation, limitations, and troubleshooting.
+1. In the [Feishu developer console](https://open.feishu.cn/app), enable the bot capability for an enterprise custom app. Choose long connections, subscribe to `im.message.receive_v1`, and grant **bot** scopes `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Publish the app version and check availability. An administrator may need to approve it.
+2. Configure the app in the Feishu CLI. Skip initialization if a profile already exists and substitute its name below. Keep app secrets out of chat, shell arguments and Git.
+
+```bash
+npm install -g @larksuite/cli
+lark-cli config init --name feishu_bridge
+```
+
+3. Clone the preview branch, prepare its private workspace, and register or reuse the exact Codex project root.
+
+```bash
+git clone --branch codex/feishu-onboarding-and-demo https://github.com/bearea/feishu-codex-desktop-bridge.git
+cd feishu-codex-desktop-bridge
+python3 scripts/setup.py --prepare --profile feishu_bridge
+python3 scripts/setup.py --register-project
+python3 scripts/setup.py --doctor --json
+```
+
+4. Fix any `fail` items. Service and listener warnings are expected before installation. If the console needs a connection during setup, run `lark-cli --profile feishu_bridge event consume im.message.receive_v1 --as bot` temporarily in a separate terminal. Stop it before starting the bridge.
+
+```bash
+python3 scripts/setup.py --install
+python3 scripts/setup.py --doctor --json
+```
+
+5. Check `service` and `im-listener`, then DM the bot. Send `/ping` to test delivery, ask the two sample questions above and check the thread in the `feishu-message` project. Use `/new` to start fresh without deleting history. `/help` lists the controls in Chinese.
+
+Run `python3 scripts/setup.py --uninstall` to remove this checkout's LaunchAgent. Your configuration, local state, logs and conversations are kept.
+
+## Modes and limitations
+
+- New installs use **app-server**. Codex runs the text turn on the Mac with read-only settings. Sensitive requests and flagged replies are withheld. The bridge does not switch to another backend automatically. Avoid editing the same thread in Desktop during an active turn.
+- Older configurations without `backend` retain **desktop** mode. It needs a compatible Desktop IPC handshake for native owner reviews and optional group, attachment or manual-reply features. A socket file on disk is insufficient. The tested desktop build rejected this handshake.
+- Optional document comments require explicit bot mentions, a supported CLI, comment permissions and document access. With `comment_read_body: false`, only the comment is fetched. Enable body access only for documents you are allowed to send to your model.
+- An empty `allowed_sender_ids` accepts all eligible users within the app's published scope. To narrow access, list the senders' bot-app-scoped open IDs. Never post these IDs in an issue.
+
+This is an independent, experimental macOS project, distributed under the [MIT license](LICENSE).
