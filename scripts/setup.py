@@ -17,6 +17,12 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from bot_channel import own_bot_id
+from codex_rpc import connect, project_id
+from bridge_config import attachments_enabled, backend, validate
+from desktop_ipc import DesktopIpc
+
 EXAMPLE = ROOT / "config.example.json"
 ATTACHMENT_TOOL = "fetch_feishu_attachment"
 
@@ -90,102 +96,175 @@ def project_path(data: dict) -> Path:
     return (path if path.is_absolute() else ROOT / path).resolve()
 
 
-def prepare(path: Path) -> None:
+def prepare(path: Path, profile: str | None = None) -> None:
     if not path.exists():
-        shutil.copy2(EXAMPLE, path)
+        template = load_config(EXAMPLE)
+        if profile is not None:
+            template["lark_profile"] = profile
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
+                       encoding="utf-8") as stream:
+            json.dump(template, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
         print(f"已生成配置模板：{path}")
     data = load_config(path)
+    validate(data)
+    if profile is not None and data.get("lark_profile") != profile:
+        raise RuntimeError("已有配置使用其他 profile，请先检查配置；未覆盖已有文件")
     project = project_path(data)
-    project.mkdir(parents=True, exist_ok=True)
+    project.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = project / "AGENTS.md"
     if not target.exists():
         shutil.copy2(ROOT / "project" / "AGENTS.md", target)
-    profile = str(data.get("lark_profile") or "futou_bot")
-    mcp_config = project / ".codex" / "config.toml"
-    if not mcp_config.exists():
-        mcp_config.parent.mkdir(parents=True, exist_ok=True)
-        mcp_config.write_text(attachment_mcp_toml(project, profile), encoding="utf-8")
-    ensure_global_attachment_mcp(project, profile)
+    if attachments_enabled(data):
+        profile = str(data.get("lark_profile") or "futou_bot")
+        mcp_config = project / ".codex" / "config.toml"
+        if not mcp_config.exists():
+            mcp_config.parent.mkdir(parents=True, exist_ok=True)
+            mcp_config.write_text(attachment_mcp_toml(project, profile), encoding="utf-8")
+        ensure_global_attachment_mcp(project, profile)
     print(f"Codex 项目目录：{project}")
-    print("请在 Codex Desktop 将此目录添加为本地项目，再填写 config.json。")
+    print("运行 python3 scripts/setup.py --register-project 或在桌面版添加此项目。")
 
 
-def check_registered_project(project: Path, config: Path) -> None:
-    sys.path.insert(0, str(ROOT))
-    os.environ["FEISHU_CODEX_CONFIG"] = str(config)
-    import bridge
-    if bridge.SESSION_CWD != project:
-        raise RuntimeError("Codex 项目目录与配置不一致")
-    with bridge.app_server() as process:
-        bridge.find_project_id(process)
+def check_registered_project(project: Path, *, create: bool = False) -> None:
+    with connect(project) as rpc:
+        project_id(rpc, project, create=create)
+
+
+def register_project(path: Path) -> None:
+    data = load_config(path)
+    validate(data)
+    project = project_path(data)
+    if not (project / "AGENTS.md").is_file():
+        raise RuntimeError("找不到已准备的项目，请先运行 --prepare")
+    check_registered_project(project, create=True)
+    print("已确认项目归属，没有创建对话。")
+
+
+def check_mcp(project: Path, profile: str) -> None:
+    expected = attachment_mcp_spec(project, profile)
+    for base in (project, Path.home()):
+        config = base / ".codex" / "config.toml"
+        entry = tomllib.loads(config.read_text(encoding="utf-8")).get(
+            "mcp_servers", {}).get("futou_attachment")
+        if entry != expected:
+            raise RuntimeError("取件工具配置不一致")
+
+
+def check_permissions(data: dict) -> None:
+    profile = data.get("permission_profile")
+    root = data.get("product_read_path")
+    extra = data.get("additional_product_read_paths", [])
+    if not profile:
+        if root or extra or data.get("profile_allowed_write_paths"):
+            raise ValueError("需要明确的 permission_profile")
+        return
+    permissions = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text())
+    if profile not in permissions.get("permissions", {}):
+        raise RuntimeError("未知的权限配置")
+    if not root or not Path(root).is_absolute() or not Path(root).is_dir():
+        raise ValueError("需要现有的绝对路径")
+    if any(not (Path(path) / "src").is_dir() for path in extra):
+        raise ValueError("额外项目缺少 src")
+
+
+def check_event(executable: str, event: str) -> None:
+    result = subprocess.run([executable, "event", "schema", event, "--json"],
+                            capture_output=True, text=True, timeout=15, check=True)
+    schema = json.loads(result.stdout)
+    if not isinstance(schema, dict) or schema.get("key") != event or "bot" not in schema.get("auth_types", []):
+        raise ValueError("缺少事件定义")
+
+
+def inspect_installation(path: Path, *, runtime: bool = False) -> tuple[dict, dict, dict]:
+    """Never include subprocess output, raw exceptions, paths or account IDs in a report."""
+    rows = []
+    paths = {name: shutil.which(name) or "" for name in ("codex", "lark-cli", "node")}
+
+    def result(key: str, success: bool, hint: str, *, optional: bool = False) -> None:
+        rows.append({"id": key, "status": "ok" if success else "warn" if optional else "fail",
+                     "hint": "" if success else hint})
+
+    def probe(key, action, hint, *, optional=False):
+        try:
+            action()
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError, KeyError,
+                subprocess.SubprocessError, plistlib.InvalidFileException):
+            result(key, False, hint, optional=optional)
+            return False
+        result(key, True, hint)
+        return True
+
+    def report():
+        return {"ok": not any(row["status"] == "fail" for row in rows), "checks": rows}
+
+    result("macOS", sys.platform == "darwin", "请在 macOS 登录会话中运行")
+    for name, executable in paths.items():
+        result(name, bool(executable), f"安装 {name}，确认终端能找到该命令")
+    try:
+        data = load_config(path)
+        validate(data)
+    except (OSError, ValueError) as exc:
+        hint = ("先执行 python3 scripts/setup.py --prepare" if not path.exists()
+                else "检查配置文件格式及必填字段")
+        if type(exc) is ValueError and not isinstance(exc, UnicodeError):
+            hint = str(exc)
+        result("config", False, hint)
+        return report(), {}, paths
+    result("config", True, "")
+    project = project_path(data)
+    profile = data["lark_profile"]
+    prepared = project.is_dir() and (project / "AGENTS.md").is_file()
+    result("workspace", prepared, "先运行 --prepare，保留项目中的 AGENTS.md")
+    if attachments_enabled(data):
+        probe("attachments", lambda: check_mcp(project, profile),
+              "检查两处 futou_attachment 的目录与 profile，再运行 --prepare")
+    if backend(data) == "desktop":
+        def handshake():
+            with DesktopIpc(timeout=3):
+                pass
+        probe("desktop-ipc", handshake,
+              "打开并登录支持 IPC 的桌面版；若握手仍失败，参照指南使用独立的 app-server 配置")
+    probe("permissions", lambda: check_permissions(data),
+          "检查 permission_profile、产品目录和额外读取范围")
+    if prepared and paths["codex"]:
+        probe("project", lambda: check_registered_project(project),
+              "检查 Codex 登录和项目归属，先用 --register-project 登记专属目录")
+    if paths["lark-cli"]:
+        probe("bot", lambda: own_bot_id(profile),
+              "用 lark-cli --profile <名称> auth status --json --verify 核对 bot 身份")
+    cli = data.get("event_cli", "lark-cli")
+    probe("im-event", lambda: check_event(cli, "im.message.receive_v1"),
+          "检查 event_cli，确认支持 im.message.receive_v1")
+    if data.get("comment_events_enabled"):
+        probe("comment-event", lambda: check_event(cli, "drive.notice.comment_add_v1"),
+              "运行 lark-cli update 并检查 event_cli，需支持 drive.notice.comment_add_v1")
+    if runtime:
+        def service():
+            label = data["launchd_label"]
+            verify_owned_plist(plist_path(label), label)
+            proc = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
+                                  text=True, capture_output=True, timeout=5, check=True)
+            if not re.search(r"(?m)^\s*state = running$", proc.stdout):
+                raise RuntimeError("未在运行")
+        probe("service", service, "服务不在此目录运行；首次安装前正常，检查通过后用 --install", optional=True)
+    return report(), data, paths
+
+
+def print_report(report: dict) -> None:
+    labels = {"fail": "失败", "warn": "提示", "ok": "通过"}
+    for row in report["checks"]:
+        print(f"[{labels[row['status']]}] {row['id']}  {row['hint']}".rstrip())
+    if report["ok"]:
+        print("安装前置检查通过。订阅、发布和问答仍需在机器人私聊中验收。")
 
 
 def check(path: Path) -> tuple[dict, Path, dict[str, str]]:
-    data = load_config(path)
-    project = project_path(data)
-    if not project.is_dir() or not (project / "AGENTS.md").is_file():
-        raise RuntimeError(f"项目目录或 AGENTS.md 不存在：{project}；先运行 --prepare")
-    mcp_config = project / ".codex" / "config.toml"
-    if not mcp_config.is_file():
-        raise RuntimeError("项目取件工具尚未配置；先运行 --prepare")
-    mcp = tomllib.loads(mcp_config.read_text(encoding="utf-8"))
-    server = mcp.get("mcp_servers", {}).get("futou_attachment", {})
-    expected_mcp = attachment_mcp_spec(project, str(data.get("lark_profile") or "futou_bot"))
-    if server != expected_mcp:
-        raise RuntimeError("项目取件工具配置与当前桥接目录不一致；请检查 .codex/config.toml")
-    global_config = Path.home() / ".codex" / "config.toml"
-    global_server = tomllib.loads(global_config.read_text(encoding="utf-8")).get(
-        "mcp_servers", {}).get("futou_attachment")
-    if global_server != expected_mcp:
-        raise RuntimeError("Codex Desktop 取件工具未登记；请运行 --prepare")
-    profile = str(data.get("lark_profile") or "")
-    if not profile:
-        raise RuntimeError("lark_profile 不能为空")
-    label = str(data.get("launchd_label") or "")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", label):
-        raise RuntimeError("launchd_label 只能包含字母、数字、点、横线和下划线")
-    paths = {name: shutil.which(name) or "" for name in ("codex", "lark-cli", "node")}
-    if not all(paths.values()):
-        raise RuntimeError(f"找不到命令：{[name for name, value in paths.items() if not value]}")
-    if not (Path.home() / ".codex" / "ipc" / "ipc.sock").is_socket():
-        raise RuntimeError("Codex Desktop IPC socket 不存在；请先打开并登录桌面版")
-    check_registered_project(project, path)
-    permission_profile = str(data.get("permission_profile") or "")
-    product_read_path = str(data.get("product_read_path") or "")
-    additional_paths = data.get("additional_product_read_paths") or []
-    if not isinstance(additional_paths, list) or any(
-            not isinstance(item, str) or not Path(item).is_absolute() or not (Path(item) / "src").is_dir()
-            for item in additional_paths):
-        raise RuntimeError("additional_product_read_paths 必须是已存在的绝对目录列表")
-    if product_read_path and not permission_profile:
-        raise RuntimeError("启用产品目录读取时必须配置 permission_profile")
-    if permission_profile:
-        codex_config = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text())
-        if permission_profile not in codex_config.get("permissions", {}):
-            raise RuntimeError(f"Codex 权限配置不存在：{permission_profile}")
-        if not product_read_path or not Path(product_read_path).is_dir():
-            raise RuntimeError("product_read_path 必须是已存在的绝对目录")
-    status = subprocess.run([paths["lark-cli"], "--profile", profile,
-                             "auth", "status", "--json", "--verify"],
-                            capture_output=True, text=True, timeout=20, check=False)
-    if status.returncode:
-        raise RuntimeError("飞书 CLI profile 验证失败；请检查应用配置")
-    identity = json.loads(status.stdout)
-    bot = identity.get("identities", {}).get("bot", {})
-    if bot.get("status") != "ready" or bot.get("verified") is not True:
-        raise RuntimeError("飞书 bot 身份尚未 ready/verified")
-    if str(data.get("comment_events_enabled") or "").lower() == "true":
-        event_cli = str(data.get("event_cli") or paths["lark-cli"])
-        executable = shutil.which(event_cli)
-        if not executable:
-            raise RuntimeError(f"找不到文档评论事件 CLI：{event_cli}")
-        schema = subprocess.run([executable, "event", "schema", "drive.notice.comment_add_v1", "--json"],
-                                capture_output=True, text=True, timeout=15, check=False)
-        if schema.returncode:
-            raise RuntimeError("事件 CLI 不支持文档评论通知；请使用包含 drive.notice.comment_add_v1 的版本")
-    print(f"检查通过：项目={project}；飞书 App ID={identity.get('appId') or '未知'}；Codex Desktop IPC 可用")
-    print("飞书事件订阅和应用发布状态仍需按 README 做真实消息验收。")
-    return data, project, paths
+    report, data, paths = inspect_installation(path)
+    print_report(report)
+    if not report["ok"]:
+        raise RuntimeError("前置检查未通过，请按上方提示修复")
+    return data, project_path(data), paths
 
 
 def plist_path(label: str) -> Path:
@@ -266,14 +345,32 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--prepare", action="store_true", help="生成配置和 Codex 项目目录")
     group.add_argument("--check", action="store_true", help="检查本机配置但不安装服务")
+    group.add_argument("--register-project", action="store_true", help="登记或复用本地 Codex 项目")
+    group.add_argument("--doctor", action="store_true", help="汇总检查、故障提示及服务状态")
+    parser.add_argument("--json", action="store_true", help="输出脱敏的 --doctor JSON 报告")
     group.add_argument("--install", action="store_true", help="安装并启动 LaunchAgent")
     group.add_argument("--uninstall", action="store_true", help="停止并卸载 LaunchAgent，保留本地数据")
+    parser.add_argument("--profile", help="首次 --prepare 时指定飞书 CLI profile")
     parser.add_argument("--config", help="配置文件路径，默认仓库根目录 config.json")
     args = parser.parse_args()
+    if args.json and not args.doctor:
+        parser.error("--json 仅用于 --doctor")
+    if args.profile is not None and (not args.prepare or not args.profile.strip()):
+        parser.error("--profile 只能与 --prepare 一起使用，且不能为空")
     path = config_path(args.config)
     try:
         if args.prepare:
-            prepare(path)
+            prepare(path, args.profile)
+        elif args.register_project:
+            register_project(path)
+        elif args.doctor:
+            report, _, _ = inspect_installation(path, runtime=True)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False))
+            else:
+                print_report(report)
+            if not report["ok"]:
+                parser.exit(1)
         elif args.check:
             check(path)
         elif args.uninstall:
