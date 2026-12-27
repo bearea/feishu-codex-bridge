@@ -186,8 +186,13 @@ def check_event(executable: str, event: str) -> None:
         raise ValueError("缺少事件定义")
 
 
-def check_account(project: Path, *, text_only: bool) -> None:
-    with connect(project, text_only=text_only) as rpc:
+def check_text_mode(project: Path) -> None:
+    with connect(project, text_only=True):
+        pass
+
+
+def check_account(project: Path) -> None:
+    with connect(project) as rpc:
         status = rpc.call("account/read", {"refreshToken": False})
         if not status.get("account") and status.get("requiresOpenaiAuth") is not False:
             raise RuntimeError("Codex 未登录")
@@ -253,7 +258,10 @@ def inspect_installation(path: Path, *, runtime: bool = False) -> tuple[dict, di
     probe("permissions", lambda: check_permissions(data),
           "检查 permission_profile、产品目录和额外读取范围")
     if prepared and paths["codex"]:
-        probe("codex-account", lambda: check_account(project, text_only=backend(data) == "app-server"),
+        if backend(data) == "app-server":
+            probe("text-mode", lambda: check_text_mode(project),
+                  "检查 Codex CLI 是否支持文字模式参数，以及本机 MCP 能否逐项禁用")
+        probe("codex-account", lambda: check_account(project),
               "请运行 codex login 并确认 app-server 可用")
         probe("project", lambda: check_registered_project(project),
               "检查 Codex 登录和项目归属，先用 --register-project 登记专属目录")

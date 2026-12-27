@@ -60,12 +60,16 @@ class Connection:
 
 
 @contextmanager
-def connect(project: Path, *, text_only: bool = False):
+def _server(project: Path, *, text_only: bool, disable_mcp: tuple[str, ...] = ()):
     command = ["codex", "app-server", "--listen", "stdio://"]
     if text_only:
         for feature in ("apps", "plugins", "shell_tool", "hooks", "memories", "browser_use"):
             command.extend(["--disable", feature])
-        command.extend(["-c", 'web_search="disabled"'])
+        command.extend(["-c", 'web_search="disabled"', "--disable", "skill_mcp_dependency_install"])
+        if disable_mcp:
+            # Empty tables merge with user settings. Explicitly override every active entry.
+            names = [json.dumps(name, ensure_ascii=False) + "={enabled=false}" for name in disable_mcp]
+            command.extend(["-c", "mcp_servers={" + ",".join(names) + "}"])
     with subprocess.Popen(command, cwd=project,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
@@ -83,6 +87,30 @@ def connect(project: Path, *, text_only: bool = False):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+
+
+def _active_mcp(rpc: Connection, project: Path) -> tuple[str, ...]:
+    config = rpc.call("config/read", {"includeLayers": False, "cwd": str(project)}).get("config")
+    if not isinstance(config, dict):
+        raise RuntimeError("Cannot verify Codex MCP configuration")
+    servers = config.get("mcp_servers", {})
+    if not isinstance(servers, dict) or any(not isinstance(s, dict) for s in servers.values()):
+        raise RuntimeError("Unexpected Codex MCP configuration")
+    return tuple(name for name, server in servers.items() if server.get("enabled") is not False)
+
+
+@contextmanager
+def connect(project: Path, *, text_only: bool = False):
+    """Check effective settings before a text session sees any user input."""
+    with _server(project, text_only=text_only) as rpc:
+        active = _active_mcp(rpc, project) if text_only else ()
+        if not active:
+            yield rpc
+            return
+    with _server(project, text_only=True, disable_mcp=active) as rpc:
+        if _active_mcp(rpc, project):
+            raise RuntimeError("Cannot disable configured MCP servers for text mode")
+        yield rpc
 
 
 def project_id(rpc: Connection, root: Path, *, create: bool = False) -> str:

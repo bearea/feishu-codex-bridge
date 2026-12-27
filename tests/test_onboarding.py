@@ -108,6 +108,8 @@ for line in sys.stdin:
     if 'id' not in req:
         continue
     result = {}
+    if req['method'] == 'config/read':
+        result = {'config': {}}
     if req['method'] == 'account/read':
         result = {'account': None, 'requiresOpenaiAuth':True}
     if req['method'] == 'project/list':
@@ -127,6 +129,7 @@ print(json.dumps(data))
         raw = self.setup_cli('--doctor', '--json', code=1).stdout
         self.assertNotIn('ou_private_bot', raw)
         result = {row['id']:row['status'] for row in json.loads(raw)['checks']}
+        self.assertEqual(result['text-mode'], 'ok')
         self.assertEqual(result['codex-account'], 'fail')
         self.assertEqual(result['project'], 'ok')
         self.assertEqual(result['im-listener'], 'ok')

@@ -10,7 +10,7 @@ from text_session import answer_question
 
 
 SERVER = """
-import json, os, sys
+import json, os, sys, tomllib
 from pathlib import Path
 saved = Path('turns.json')
 turns = json.loads(saved.read_text()) if saved.exists() else []
@@ -25,6 +25,16 @@ for line in sys.stdin:
         continue
     method, p = r['method'], r['params']
     result = {}
+    if method == 'config/read':
+        assert p['cwd'] == str(Path.cwd())
+        overrides = [arg for arg in sys.argv if arg.startswith('mcp_servers=')]
+        servers = {}
+        if os.getenv("INHERIT_MCP"):
+            servers = {"demo-service": {"enabled": True}, "example.test": {}, "off": {"enabled": False}}
+            if overrides and os.getenv("INHERIT_MCP") != "enforced":
+                servers.update(tomllib.loads(overrides[-1])['mcp_servers'])
+                Path("override-applied").touch()
+        result = {"config":{"mcp_servers":servers}}
     if method == 'project/list':
         result = {'data': [project]}
     if method in ('thread/start', 'thread/resume'):
@@ -94,3 +104,15 @@ class TextSessionTests(unittest.TestCase):
         with patch.dict(os.environ, UNEXPECTED_TOOL='1'):
             self.ask('om_confidential', '如何验收？')
         self.assertTrue(self.saved['om_confidential']['unsupported_tool'])
+
+    def test_disables_user_and_project_mcp_only_for_the_bridge_process(self):
+        with patch.dict(os.environ, INHERIT_MCP='yes'):
+            self.assertEqual(self.ask('om_question', '如何验收？'), '答复1')
+        self.assertTrue((self.root / 'override-applied').exists())
+        self.assertFalse((self.root / '.codex').exists())
+
+    def test_refuses_to_send_when_a_local_server_cannot_be_disabled(self):
+        with patch.dict(os.environ, INHERIT_MCP='enforced'):
+            with self.assertRaisesRegex(RuntimeError, 'MCP'):
+                self.ask('om_question', '如何验收？')
+        self.assertFalse((self.root / 'turns.json').exists())
