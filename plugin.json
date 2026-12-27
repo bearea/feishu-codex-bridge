@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "feishu-codex-desktop-bridge",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Set up a Feishu bot for project conversations on a Mac, verify replies and diagnose connection issues.",
-  "repository": "https://github.com/bearea/feishu-codex-desktop-bridge",
+  "repository": "https://github.com/bearea/feishu-codex-bridge",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,
@@ -14,7 +14,7 @@
         "developerName": "bearea",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
-        "websiteURL": "https://github.com/bearea/feishu-codex-desktop-bridge"
+        "websiteURL": "https://github.com/bearea/feishu-codex-bridge"
       }
     }
   }

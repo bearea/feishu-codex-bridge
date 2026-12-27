@@ -34,11 +34,11 @@ lark-cli config init --name feishu_bridge
 
 ### 2. 登记项目并检查
 
-下方命令安装本次预览分支。已下载该分支时，在仓库根目录从 `--prepare` 开始。
+首次安装请克隆仓库。已下载最新版时，在仓库根目录从 `--prepare` 开始。已有旧版请先看[升级说明](docs/setup.md#升级与卸载)。
 
 ```bash
-git clone --branch codex/feishu-onboarding-and-demo https://github.com/bearea/feishu-codex-desktop-bridge.git
-cd feishu-codex-desktop-bridge
+git clone https://github.com/bearea/feishu-codex-bridge.git
+cd feishu-codex-bridge
 python3 scripts/setup.py --prepare --profile feishu_bridge
 python3 scripts/setup.py --register-project
 python3 scripts/setup.py --doctor

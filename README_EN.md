@@ -22,7 +22,7 @@ An awake, online Mac with a logged-in GUI session, Python 3.11+, Node.js, a sign
 
 Start with a private test bot available only to you. The configured model receives your questions. Local sessions, the delivery queue and logs can contain private data. Use synthetic examples first.
 
-## Try the preview
+## Quick start
 
 1. In the [Feishu developer console](https://open.feishu.cn/app), enable the bot capability for an enterprise custom app. Choose long connections, subscribe to `im.message.receive_v1`, and grant **bot** scopes `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Publish the app version and check availability. An administrator may need to approve it.
 2. Configure the app in the Feishu CLI. Skip initialization if a profile already exists and substitute its name below. Keep app secrets out of chat, shell arguments and Git.
@@ -32,11 +32,11 @@ npm install -g @larksuite/cli
 lark-cli config init --name feishu_bridge
 ```
 
-3. Clone the preview branch, prepare its private workspace, and register or reuse the exact Codex project root.
+3. Clone the repository, prepare a private workspace, and register or reuse the exact Codex project root. For an existing installation, follow the [upgrade notes](docs/setup.md#升级与卸载).
 
 ```bash
-git clone --branch codex/feishu-onboarding-and-demo https://github.com/bearea/feishu-codex-desktop-bridge.git
-cd feishu-codex-desktop-bridge
+git clone https://github.com/bearea/feishu-codex-bridge.git
+cd feishu-codex-bridge
 python3 scripts/setup.py --prepare --profile feishu_bridge
 python3 scripts/setup.py --register-project
 python3 scripts/setup.py --doctor --json

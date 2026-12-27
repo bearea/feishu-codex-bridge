@@ -35,9 +35,9 @@ if [[ -z "${codex_bin}" ]]; then
 fi
 
 if ! "${codex_bin}" plugin marketplace list | grep -E '^feishu-codex-bridge[[:space:]]' >/dev/null; then
-  "${codex_bin}" plugin marketplace add bearea/feishu-codex-desktop-bridge "${ref_args[@]}"
+  "${codex_bin}" plugin marketplace add bearea/feishu-codex-bridge "${ref_args[@]}"
 elif (( ${#ref_args} )); then
-  print -u2 "已有飞书插件源，未切换版本。请用 codex plugin marketplace list 核对，预览版可直接按 README 使用源码安装。"
+  print -u2 "已有飞书插件源，未切换版本。请用 codex plugin marketplace list 核对，也可按 README 从源码安装。"
   exit 1
 fi
 

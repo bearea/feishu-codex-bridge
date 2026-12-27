@@ -76,7 +76,7 @@ def _server(project: Path, *, text_only: bool, disable_mcp: tuple[str, ...] = ()
         try:
             rpc = Connection(process)
             rpc.call("initialize", {"clientInfo": {
-                "name": "feishu_codex_bridge", "title": "Feishu Bridge", "version": "0.4.0"},
+                "name": "feishu_codex_bridge", "title": "Feishu Codex Bridge", "version": "0.4.1"},
                 "capabilities": {"experimentalApi": True}})
             rpc.send({"method": "initialized", "params": {}})
             yield rpc

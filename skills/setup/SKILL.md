@@ -7,7 +7,7 @@ description: Set up, verify, diagnose, upgrade or uninstall Feishu Codex Bridge 
 
 目标是完成可验收的链路：飞书私聊提问 → 本机 Codex 项目出现会话和提问 → Codex 生成答案 → 飞书收到答复。可选的云文档评论通道只处理明确 @ 机器人的评论，并在对应评论中答复。安装不等于验收；最后必须使用安装者自己的飞书账号发送真实问题，并核对两端。
 
-本 Skill 随插件分发，但插件缓存目录可能在更新时改变。首次安装时把公开仓库克隆到稳定的本机目录（默认 `~/Library/Application Support/FeishuCodexDesktopBridge`，用户已有合适工作区时沿用），并只从稳定目录执行 `scripts/setup.py`、读取 `README.md`、安装 LaunchAgent。不要把常驻服务指向插件缓存目录。始终使用中文沟通。
+本 Skill 随插件分发，但插件缓存目录可能在更新时改变。首次安装时把公开仓库克隆到稳定的本机目录（新安装默认 `~/Library/Application Support/FeishuCodexBridge`，已有 `~/Library/Application Support/FeishuCodexDesktopBridge` 或其他工作目录时优先核对并沿用），并只从稳定目录执行 `scripts/setup.py`、读取 `README.md`、安装 LaunchAgent。不要把常驻服务指向插件缓存目录。始终使用中文沟通。
 
 ## 先识别当前状态
 
@@ -17,7 +17,7 @@ description: Set up, verify, diagnose, upgrade or uninstall Feishu Codex Bridge 
 
 ## 引导安装
 
-1. 若没有可沿用的桥接仓库，将 `https://github.com/bearea/feishu-codex-desktop-bridge.git` 克隆到上述稳定目录。预览版本选用 `--branch codex/feishu-onboarding-and-demo`，核对稳定目录的 plugin.json 版本与当前向导一致。若目录已存在，先确认它属于该项目；保留本地私有配置和运行状态，不执行覆盖或清理。若缺少飞书 CLI，使用官方安装方法 `npm install -g @larksuite/cli`，确认 `lark-cli` 可用。机器人只需要应用身份；不要为此请求额外的用户 OAuth 权限。
+1. 若没有可沿用的桥接仓库，将 `https://github.com/bearea/feishu-codex-bridge.git` 克隆到上述稳定目录。使用默认分支 main，核对稳定目录的 plugin.json 版本与当前向导一致。不要因仓库改名移动已有目录或新建第二套服务。若目录已存在，先确认它属于该项目；保留本地私有配置和运行状态，不执行覆盖或清理。若缺少飞书 CLI，使用官方安装方法 `npm install -g @larksuite/cli`，确认 `lark-cli` 可用。机器人只需要应用身份；不要为此请求额外的用户 OAuth 权限。
 2. 若用户要新建机器人，使用不会覆盖现有配置的**新 profile 名**运行 `lark-cli config init --new --name <profile>`。在后台运行并读取其验证链接；原样展示链接，并用 `lark-cli auth qrcode <原样链接> --output <相对路径>` 生成二维码给用户。使用者完成扫码登录、企业选择和必须由本人确认的步骤。等命令完成后，以 `lark-cli --profile <profile> auth status --json --verify` 核对 App ID 与 bot 身份。若用户已有应用，用 `lark-cli config init --name <profile>` 的现有应用流程，不新建应用。
 3. 使用可用的浏览器自动化进入该 App ID 的飞书开发者后台，打开机器人能力，设置长连接接收事件并订阅 `im.message.receive_v1`，申请私聊接收 `im:message.p2p_msg:readonly` 和以机器人身份发送 `im:message:send_as_bot`。首次可用范围仅安装者本人。群聊、附件与通讯录等额外能力需按桌面模式指南单独选择，不在文字模式启用。每次页面变化后读取实际状态，不凭旧截图或硬编码坐标操作。若没有浏览器自动化能力，逐项给出可直接打开的后台页面并继续完成其余自动步骤。
 4. 创建版本并提交必要的企业审核；如企业要求扫码、管理员审批或选择可用范围，由用户或企业管理员完成。不能绕过审核，也不能把“已提交”说成“已发布”。审核期间记录 App ID 与版本状态，允许稍后从本步骤继续。

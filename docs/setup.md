@@ -31,7 +31,7 @@
 
 ## 从源码安装
 
-先按[首页](../README.md#快速开始)获取当前版本。后续命令均在稳定的仓库根目录执行，避免把服务指向插件缓存或临时目录。建议路径 `~/Developer/feishu-codex-desktop-bridge`。
+先按[首页](../README.md#快速开始)获取当前版本。后续命令均在稳定的仓库根目录执行，避免把服务指向插件缓存或临时目录。建议路径 `~/Developer/feishu-codex-bridge`。
 
 ```bash
 python3 --version
@@ -105,13 +105,13 @@ lark-cli event schema drive.notice.comment_add_v1 --json
 
 ## 安装插件
 
-插件是可选的安装向导，后台服务仍从稳定目录运行。首次安装本预览版时，在本仓库执行以下命令。
+插件是可选的安装向导，后台服务仍从稳定目录运行。首次安装时，在仓库根目录运行以下命令。
 
 ```bash
-./install.command --ref codex/feishu-onboarding-and-demo
+./install.command
 ```
 
-在 Codex 中找到「飞书接入 Codex」，运行设置向导。若已配置同名源，脚本不会自动切换分支。用 `codex plugin marketplace list` 核对来源，或直接使用上面的源码步骤。无参数的 `./install.command` 使用默认分支。飞书扫码和组织审批由相应人员完成。
+在 Codex 中找到「飞书接入 Codex」，运行设置向导。若已配置同名源，脚本不会自动切换分支。用 `codex plugin marketplace list` 核对来源，或直接使用上面的源码步骤。新安装默认使用 `main`。需要特定分支或标签时，可在首次安装时运行 `./install.command --ref <分支或标签>`。飞书扫码和组织审批由相应人员完成。
 
 ## 故障定位
 
@@ -131,7 +131,13 @@ lark-cli event schema drive.notice.comment_add_v1 --json
 
 ## 升级与卸载
 
-更新前备份私有文件，确认工作区改动和上游分支，再执行以下命令。不要把 `config.example.json` 整份覆盖旧配置。
+仓库已改名为 `bearea/feishu-codex-bridge`。原安装目录、插件 ID 和市场名称可以继续使用。不要重命名已登记的本地项目或移动运行中的服务目录。先用 `git remote -v` 检查来源。仅当 `origin` 指向本项目原官方 HTTPS 地址时，才使用下面的命令更新地址，自己的 Fork 请保留原设置。
+
+```bash
+git remote set-url origin https://github.com/bearea/feishu-codex-bridge.git
+```
+
+更新前备份私有文件，确认工作区改动和上游分支。此前从预览分支试装的用户可在干净工作区用 `git fetch origin` 和 `git switch main` 切回默认分支。不要把 `config.example.json` 整份覆盖旧配置。
 
 ```bash
 git status --short --branch
