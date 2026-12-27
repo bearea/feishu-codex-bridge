@@ -176,6 +176,21 @@ def check_event(executable: str, event: str) -> None:
         raise ValueError("缺少事件定义")
 
 
+def check_account(project: Path, *, text_only: bool) -> None:
+    with connect(project, text_only=text_only) as rpc:
+        status = rpc.call("account/read", {"refreshToken": False})
+        if not status.get("account") and status.get("requiresOpenaiAuth") is not False:
+            raise RuntimeError("Codex 未登录")
+
+
+def active_events(cli: str, profile: str) -> set[str]:
+    proc = subprocess.run([cli, "--profile", profile, "event", "status", "--current", "--json"],
+                          capture_output=True, text=True, timeout=10, check=True)
+    apps = json.loads(proc.stdout).get("apps") or []
+    return {entry["event_key"] for app in apps if app.get("running") is True
+            for entry in app.get("consumers") or []}
+
+
 def inspect_installation(path: Path, *, runtime: bool = False) -> tuple[dict, dict, dict]:
     """Never include subprocess output, raw exceptions, paths or account IDs in a report."""
     rows = []
@@ -228,6 +243,8 @@ def inspect_installation(path: Path, *, runtime: bool = False) -> tuple[dict, di
     probe("permissions", lambda: check_permissions(data),
           "检查 permission_profile、产品目录和额外读取范围")
     if prepared and paths["codex"]:
+        probe("codex-account", lambda: check_account(project, text_only=backend(data) == "app-server"),
+              "请运行 codex login 并确认 app-server 可用")
         probe("project", lambda: check_registered_project(project),
               "检查 Codex 登录和项目归属，先用 --register-project 登记专属目录")
     if paths["lark-cli"]:
@@ -248,6 +265,14 @@ def inspect_installation(path: Path, *, runtime: bool = False) -> tuple[dict, di
             if not re.search(r"(?m)^\s*state = running$", proc.stdout):
                 raise RuntimeError("未在运行")
         probe("service", service, "服务不在此目录运行；首次安装前正常，检查通过后用 --install", optional=True)
+        events = set()
+        if probe("event-status", lambda: events.update(active_events(cli, profile)),
+                 "使用 lark-cli event status --current 检查此应用的连接", optional=True):
+            result("im-listener", "im.message.receive_v1" in events,
+                   "未检测到私聊监听；安装后检查后台日志和订阅", optional=True)
+            if data.get("comment_events_enabled"):
+                result("comment-listener", "drive.notice.comment_add_v1" in events,
+                       "未检测到评论监听；检查应用权限和订阅", optional=True)
     return report(), data, paths
 
 

@@ -1556,6 +1556,27 @@ def consume_comment_events(incoming: queue.Queue[dict]) -> None:
             time.sleep(3)
 
 
+def event_lines(process: subprocess.Popen[str]):
+    """Yield complete NDJSON records or an idle tick without hidden read-ahead."""
+    pending = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        while running:
+            if not selector.select(3):
+                yield None
+                continue
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            pending.extend(chunk)
+            while (end := pending.find(b"\n")) >= 0:
+                line = pending[:end]
+                del pending[:end + 1]
+                if not running:
+                    return
+                yield line.decode("utf-8", errors="replace")
+
+
 def main() -> None:
     global listener
     if sys.platform != "darwin":
@@ -1626,46 +1647,37 @@ def main() -> None:
             continue
         log("Feishu event listener started")
         assert listener.stdout is not None
-        selector = selectors.DefaultSelector()
-        selector.register(listener.stdout, selectors.EVENT_READ)
-        try:
-            while running:
-                events = selector.select(3)
-                if not events:
-                    drain_comment_events()
-                    if listener.poll() is not None:
-                        break
-                    if outbox and time.monotonic() >= next_outbox_retry:
-                        try:
-                            flush_outbox(outbox, done, threads)
-                        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
-                            log(f"answer delivery pending: {exc}")
-                            next_outbox_retry = time.monotonic() + 15
-                    if backend(CONFIG) == "desktop" and time.monotonic() >= next_manual_scan:
-                        try:
-                            scan_manual_replies(outbox, done, manual_seen,
-                                                bootstrap=not manual_initialized,
-                                                checked_updates=manual_checked_updates)
-                            manual_initialized = True
-                            if outbox:
-                                flush_outbox(outbox, done, threads)
-                        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
-                            log(f"manual Feishu reply pending: {exc}")
-                        next_manual_scan = time.monotonic() + 15
-                    continue
-                line = listener.stdout.readline()
-                if not line:
+        for line in event_lines(listener):
+            if line is None:
+                drain_comment_events()
+                if listener.poll() is not None:
                     break
-                try:
-                    event = json.loads(line)
-                    if isinstance(event, dict):
-                        handle(event, done, outbox, threads)
-                    drain_comment_events()
-                except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-                    log(f"event handling failed: {exc}")
-                    next_outbox_retry = time.monotonic() + 15
-        finally:
-            selector.close()
+                if outbox and time.monotonic() >= next_outbox_retry:
+                    try:
+                        flush_outbox(outbox, done, threads)
+                    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                        log(f"answer delivery pending: {exc}")
+                        next_outbox_retry = time.monotonic() + 15
+                if backend(CONFIG) == "desktop" and time.monotonic() >= next_manual_scan:
+                    try:
+                        scan_manual_replies(outbox, done, manual_seen,
+                                            bootstrap=not manual_initialized,
+                                            checked_updates=manual_checked_updates)
+                        manual_initialized = True
+                        if outbox:
+                            flush_outbox(outbox, done, threads)
+                    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                        log(f"manual Feishu reply pending: {exc}")
+                    next_manual_scan = time.monotonic() + 15
+                continue
+            try:
+                event = json.loads(line)
+                if isinstance(event, dict):
+                    handle(event, done, outbox, threads)
+                drain_comment_events()
+            except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                log(f"event handling failed: {exc}")
+                next_outbox_retry = time.monotonic() + 15
         if listener.poll() is None:
             listener.terminate()
         try:

@@ -94,3 +94,40 @@ for line in sys.stdin:
         projects.write_text(json.dumps(saved * 2))
         self.setup_cli('--register-project', code=1)
         self.assertEqual(json.loads(projects.read_text()), saved * 2)
+
+    def test_doctor_detects_missing_login_and_incomplete_subscriptions(self):
+        self.setup_cli('--prepare')
+        data = json.loads(self.config.read_text())
+        data.update(comment_events_enabled=True)
+        self.config.write_text(json.dumps(data))
+        self.fake_program('node', '')
+        self.fake_program('codex', """
+import sys, json, pathlib
+for line in sys.stdin:
+    req = json.loads(line)
+    if 'id' not in req:
+        continue
+    result = {}
+    if req['method'] == 'account/read':
+        result = {'account': None, 'requiresOpenaiAuth':True}
+    if req['method'] == 'project/list':
+        result = {'data': [{'id':'project','roots':[{'path':str(pathlib.Path.cwd())}]}]}
+    print(json.dumps({'id': req['id'], 'result': result}), flush=True)
+""")
+        self.fake_program('lark-cli', """
+import sys,json
+if 'auth' in sys.argv:
+    data = {'identities':{'bot':{'openId':'ou_private_bot','verified':True,'status':'ready'}}}
+elif 'schema' in sys.argv:
+    data = {'key':sys.argv[sys.argv.index('schema')+1], 'auth_types':['bot']}
+else:
+    data = {'apps':[{'running':True, 'consumers':[{'event_key':'im.message.receive_v1'}]}]}
+print(json.dumps(data))
+""")
+        raw = self.setup_cli('--doctor', '--json', code=1).stdout
+        self.assertNotIn('ou_private_bot', raw)
+        result = {row['id']:row['status'] for row in json.loads(raw)['checks']}
+        self.assertEqual(result['codex-account'], 'fail')
+        self.assertEqual(result['project'], 'ok')
+        self.assertEqual(result['im-listener'], 'ok')
+        self.assertEqual(result['comment-listener'], 'warn')
