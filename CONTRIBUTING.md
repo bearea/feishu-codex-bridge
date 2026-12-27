@@ -10,7 +10,7 @@
 
 ## 运行检查
 
-在自己的 Fork 中新建分支，使用 Python 3.11 或更新版本。应用和测试只依赖 Python 标准库，安装器测试需要 zsh。
+在自己的 Fork 中新建分支，使用 Python 3.11 或更新版本。自动化测试只依赖 Python 标准库，安装器测试需要 zsh。回归测试使用独立的配置和临时状态目录。
 
 ```bash
 python3 -m compileall -q *.py scripts tests
