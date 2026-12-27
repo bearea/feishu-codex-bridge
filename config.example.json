@@ -15,6 +15,7 @@
   "codex_history_read": false,
   "codex_bundle_id": "com.openai.codex",
   "comment_events_enabled": false,
+  "comment_read_body": false,
   "event_cli": "lark-cli",
   "bot_messages_enabled": false,
   "bot_allowed_chat_ids": [],

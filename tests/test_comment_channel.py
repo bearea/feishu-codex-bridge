@@ -200,5 +200,25 @@ class CommentChannelTests(unittest.TestCase):
         self.assertIn("无法读取", outbox["om_12345678"]["question"])
 
 
+
+class CommentPrivacyTests(unittest.TestCase):
+    def test_comment_without_body_uses_no_docx_scope(self):
+        record = {**EVENT, 'read_body': False}
+        payload = {'data': {'items': [{'comment_id': EVENT['comment_id'], 'reply_list': {
+            'replies': [{'reply_id': EVENT['reply_id'], 'content': {'elements': [
+                {'type': 'text_run', 'text_run': {'text': '如何验收？'}}]}}]}}]}}
+        with patch('comment_channel.cli_json', return_value=payload) as cli:
+            question, document, _, _ = load_comment_request(record, 'test_bot')
+        self.assertEqual((question, document), ('如何验收？', ''))
+        self.assertEqual(cli.call_count, 1)
+        self.assertIn('--as', cli.call_args.args)
+        self.assertIn('bot', cli.call_args.args)
+
+    def test_comment_can_use_the_installed_bot_name(self):
+        with patch('comment_channel.cli_json') as cli:
+            publish_comment_answer({**EVENT, 'is_whole': True, 'bot_name': 'QA助手'}, 'test_bot', '答复')
+        self.assertIn('QA助手', cli.call_args.args[cli.call_args.args.index('--content') + 1])
+
+
 if __name__ == "__main__":
     unittest.main()

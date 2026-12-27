@@ -68,7 +68,7 @@ def classify_owner_message(message: str, *, model: str) -> str | None:
         schema_path.write_text(json.dumps(SCHEMA, ensure_ascii=False), encoding="utf-8")
         result = subprocess.run(
             ["codex", "exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
-             "--skip-git-repo-check", "-C", str(workdir), "-m", model,
+             "--skip-git-repo-check", "-C", str(workdir), *(["-m", model] if model else []),
              "--output-schema", str(schema_path), "-o", str(output_path), "-"],
             input=INSTRUCTIONS + json.dumps(message, ensure_ascii=False),
             text=True, capture_output=True, timeout=90, check=False,

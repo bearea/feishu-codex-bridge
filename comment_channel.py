@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 
-from privacy import is_personal_question
+from privacy import refusal_for_question
 
 
 COMMENT_EVENT = "drive.notice.comment_add_v1"
@@ -95,7 +95,7 @@ def load_comment_request(record: dict, profile: str) -> tuple[str, str, bool, bo
     if not question:
         raise RuntimeError("Mentioned Feishu comment has no supported text")
     document = ""
-    if kind == "docx" and not is_personal_question(question):
+    if kind == "docx" and record.get("read_body", True) and not refusal_for_question(question):
         try:
             fetched = cli_json(profile, "docs", "+fetch", "--doc", token, "--as", "bot",
                                "--scope", "full", "--doc-format", "markdown", timeout=60)
@@ -119,7 +119,7 @@ def publish_comment_answer(record: dict, profile: str, text: str) -> None:
         author = record.get("sender_id")
         if isinstance(author, str) and author.startswith("ou_"):
             elements.append({"type": "mention_user", "mention_user": author})
-        elements.append({"type": "text", "text": f"福头 ✨ 回复评论 {comment_id}：\n{text}"})
+        elements.append({"type": "text", "text": f"{record.get('bot_name') or '机器人'} 回复评论 {comment_id}：\n{text}"})
         cli_json(profile, "drive", "+add-comment", "--doc", token, "--type", kind,
                  "--full-comment", "--content", json.dumps(elements, ensure_ascii=False),
                  "--as", "bot", "--json")

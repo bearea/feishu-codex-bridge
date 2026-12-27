@@ -8,10 +8,10 @@ import re
 from urllib.parse import urlsplit
 
 
-OUT_OF_SCOPE = "福头目前只回答产品功能、使用、需求和故障相关的问题。请换一个产品问题再问我。"
-PERSONAL_REFUSAL = "福头不能查询或回答个人信息、个人近况、私人项目及私人会话的内容。请改问具体的产品问题。"
-SENSITIVE_REFUSAL = "福头不能提供凭证、密钥、敏感配置或原始业务数据。请改问不涉及这些内容的产品问题。"
-OPERATION_REFUSAL = "福头只提供产品问题的只读分析，不能替你运行服务、代码、脚本或测试，也不能修改项目。请改问现状、原因或实施建议。"
+OUT_OF_SCOPE = "助手目前只回答产品功能、使用、需求和故障相关的问题。请换一个产品问题再问我。"
+PERSONAL_REFUSAL = "助手不能查询或回答个人信息、个人近况、私人项目及私人会话的内容。请改问具体的产品问题。"
+SENSITIVE_REFUSAL = "助手不能提供凭证、密钥、敏感配置或原始业务数据。请改问不涉及这些内容的产品问题。"
+OPERATION_REFUSAL = "助手只提供产品问题的只读分析，不能替你运行服务、代码、脚本或测试，也不能修改项目。请改问现状、原因或实施建议。"
 
 # Reject these requests before they reach a Codex chat or any local tool.
 PERSONAL_QUESTION_PATTERNS = (
